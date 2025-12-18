@@ -1105,6 +1105,10 @@ Definition transl_instr (f: Mach.function) (i: Mach.instruction)
       OK (Pbtbl r tbl :: k)
   | Mreturn =>
       OK (make_epilogue f (Pret RA :: k))
+  | Mcreatethread => (* TODO: Is this correct? *)
+      OK (Pcreate_thread :: k)
+  | Mfence => (* TODO: Is this correct? *)
+      OK (Pfence :: k)
   end.
 
 (** Translation of a code sequence *)

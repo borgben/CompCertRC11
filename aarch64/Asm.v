@@ -291,6 +291,9 @@ Inductive instruction: Type :=
   | Pfcmp0 (sz: fsize) (r1: freg)                                     (**r compare [r1] and [+0.0] *)
   (** Floating-point conditional select *)
   | Pfsel (rd r1 r2: freg) (cond: testcond)
+  (** Atomic operations and fences *)
+  | Pfence
+  (* | Patomic TODO: Needs to be split into many instructions I think *)
   (** Pseudo-instructions *)
   | Pallocframe (sz: Z) (linkofs: ptrofs)                             (**r allocate new stack frame *)
   | Pfreeframe (sz: Z) (linkofs: ptrofs)                              (**r deallocate stack frame and restore previous frame *)
@@ -305,6 +308,7 @@ Inductive instruction: Type :=
   | Pnop                                                              (**r no operation *)
   | Pcfi_adjust (ofs: int)                                            (**r .cfi_adjust debug directive *)
   | Pcfi_rel_offset (ofs: int)                                        (**r .cfi_rel_offset debug directive *)
+  | Pcreate_thread                                                    (**r create a new thread *)
 .
 
 Definition code := list instruction.
@@ -1105,6 +1109,8 @@ Definition exec_instr (f: function) (i: instruction) (rs: regset) (m: mem) : out
   | Pcfi_rel_offset _ =>
       Next (nextinstr rs) m
   | Pbuiltin ef args res => Stuck    (**r treated specially below *)
+  | Pfence => Stuck (** TODO: Implement this. *)
+  | Pcreate_thread => Stuck (** TODO: Implement this. *)
   (** The following instructions and directives are not generated directly
       by Asmgen, so we do not model them. *)
   | Pldp _ _ _

@@ -627,6 +627,10 @@ module Target(System: SYSTEM): TARGET =
          | _ ->
              assert false
         end
+    | Pcreate_thread ->
+      fprintf oc "	create_thread\n"
+    | Pfence ->
+      fprintf oc "	fence\n"
 
     let print_align oc alignment =
       fprintf oc "	.balign %d\n" alignment

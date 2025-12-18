@@ -81,6 +81,10 @@ let print_instruction pp i =
       done
   | Mreturn ->
       fprintf pp "\treturn\n"
+  | Mcreatethread ->
+      fprintf pp "\tcreate_thread\n"
+  | Mfence ->
+      fprintf pp "\tfence\n"
 
 let print_function pp id f =
   fprintf pp "%s() {\n" (extern_atom id);

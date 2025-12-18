@@ -65,7 +65,12 @@ Inductive instruction: Type :=
   | Mgoto: label -> instruction
   | Mcond: condition -> list mreg -> label -> instruction
   | Mjumptable: mreg -> list label -> instruction
-  | Mreturn: instruction.
+  | Mreturn: instruction
+  | Mcreatethread: instruction (* TODO: Do we need parameters on this? *)
+  | Mfence: instruction (* TODO: Do we need a fence type here, since arm has multiple, unlike x86? *)
+      (* | Matomic:  *) (* TODO: Add atomic operations *)
+.
+
 
 Definition code := list instruction.
 
