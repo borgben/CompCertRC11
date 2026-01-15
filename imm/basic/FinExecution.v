@@ -2,8 +2,8 @@ Require Import Lia.
 Require Import Classical Peano_dec ClassicalEpsilon.
 From hahn Require Import Hahn.
 From hahnExt Require Import HahnExt. 
-Require Import Events.
-Require Import Execution.
+From imm Require Import Events.
+From imm Require Import Execution.
 
 Notation "'Tid_' t" := (fun x => tid x = t) (at level 1).
 

@@ -2,10 +2,10 @@ Require Import Lia.
 Require Import Classical Peano_dec.
 From hahn Require Import Hahn.
 From hahnExt Require Import HahnExt. 
-Require Import Events.
-Require Import Execution.
+From imm Require Import Events.
+From imm Require Import Execution.
 Import ListNotations.
-Require Import FinExecution.
+From imm Require Import FinExecution.
 
 Definition mem_fair (G: execution) := fsupp (co G) /\ fsupp (fr G). 
 

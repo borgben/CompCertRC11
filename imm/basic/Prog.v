@@ -1,6 +1,6 @@
 Require Import PeanoNat.
 From PromisingLib Require Import Basic Loc.
-Require Import Events.
+From imm Require Import Events.
 
 Set Implicit Arguments.
 

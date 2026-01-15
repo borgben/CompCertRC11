@@ -2,7 +2,7 @@ Require Import Lia.
 Require Import Classical Peano_dec.
 From hahn Require Import Hahn.
 From hahnExt Require Import HahnExt.
-Require Import Events.
+From imm Require Import Events.
 
 Set Implicit Arguments.
 

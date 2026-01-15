@@ -1,9 +1,9 @@
 Require Import RelationClasses List Lia.
 From hahn Require Import Hahn.
 From PromisingLib Require Import Loc.
-Require Import Events.
-Require Import Execution.
-Require Import Prog.
+From imm Require Import Events.
+From imm Require Import Execution.
+From imm Require Import Prog.
 Export ListNotations.
 
 Set Implicit Arguments.

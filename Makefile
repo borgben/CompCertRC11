@@ -35,6 +35,7 @@ DIRS += export
 endif
 
 COQINCLUDES := $(foreach d, $(DIRS), -R $(d) compcert.$(d))
+DIRS += imm/basic imm/hardware
 COQINCLUDES += -Q imm imm
 
 ifeq ($(LIBRARY_FLOCQ),local)
@@ -182,7 +183,8 @@ BACKEND=\
   Debugvar.v Debugvarproof.v \
   Mach.v \
   Bounds.v Stacklayout.v Stacking.v Stackingproof.v \
-  Asm.v Asmgen.v Asmgenproof0.v Asmgenproof1.v Asmgenproof.v
+  Asm.v Asmgen.v Asmgenproof0.v Asmgenproof1.v Asmgenproof.v \
+  AsmgenproofMt.v
 
 # C front-end modules (in cfrontend/)
 
@@ -219,10 +221,15 @@ else
 EXPORTLIB=
 endif
 
+# weakmemory/imm
+WM_IMM=Events.v Execution.v Execution_eco.v FinExecution.v FairExecution.v \
+  Prog.v ProgToExecution.v ProgToExecutionProperties.v \
+  RMWinstrProps.v Receptiveness.v Arm.v
+
 # All source files
 
 FILES=$(VLIB) $(COMMON) $(BACKEND) $(CFRONTEND) $(DRIVER) $(FLOCQ) \
-  $(MENHIRLIB) $(PARSER) $(EXPORTLIB)
+  $(MENHIRLIB) $(PARSER) $(EXPORTLIB) $(WM_IMM)
 
 # Generated source files
 

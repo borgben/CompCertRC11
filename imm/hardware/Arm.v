@@ -4,9 +4,9 @@
 (* (omitting dmb.st, LDAR, and isb that are not used in compiled programs)    *)
 (******************************************************************************)
 From hahn Require Import Hahn.
-Require Import Events.
-Require Import Execution.
-Require Import Execution_eco.
+From imm Require Import Events.
+From imm Require Import Execution.
+From imm Require Import Execution_eco.
 
 Set Implicit Arguments.
 

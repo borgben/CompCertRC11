@@ -1,12 +1,12 @@
 Require Import ClassicalDescription Lia.
 
 From hahn Require Import Hahn.
-Require Import Events.
-Require Import Execution.
-Require Import Prog.
-Require Import ProgToExecution.
-Require Import ProgToExecutionProperties.
-Require Import RMWinstrProps.
+From imm Require Import Events.
+From imm Require Import Execution.
+From imm Require Import Prog.
+From imm Require Import ProgToExecution.
+From imm Require Import ProgToExecutionProperties.
+From imm Require Import RMWinstrProps.
 
 Set Implicit Arguments.
 

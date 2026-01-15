@@ -2,11 +2,11 @@ Require Import RelationClasses List Lia.
 From PromisingLib Require Import Basic.
 From hahn Require Import Hahn.
 From hahnExt Require Import HahnExt.
-Require Import Events.
-Require Import Execution.
-Require Import Prog.
-Require Import ProgToExecution.
-Require Import ProgToExecutionProperties.
+From imm Require Import Events.
+From imm Require Import Execution.
+From imm Require Import Prog.
+From imm Require Import ProgToExecution.
+From imm Require Import ProgToExecutionProperties.
 
 Set Implicit Arguments.
 
