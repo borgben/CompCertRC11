@@ -6,6 +6,7 @@ Require Import List.
 From hahn Require Import Hahn.
 From PromisingLib Require Import Basic Loc.
 From hahnExt Require Import HahnExt.
+Require Import Values.
 
 Set Implicit Arguments.
 
@@ -13,7 +14,7 @@ Definition thread_id := Basic.Ident.t.
 Definition tid_init := Coq.Numbers.BinNums.xH.
 
 Definition location := Loc.t.
-Definition value := nat.
+Definition value := Values.val.
 
 (******************************************************************************)
 (** ** Execution graph events  *)

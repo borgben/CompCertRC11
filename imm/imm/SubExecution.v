@@ -5,21 +5,21 @@
 Require Import Classical Peano_dec.
 From hahn Require Import Hahn.
 
-Require Import Events.
-Require Import Execution.
-Require Import FinExecution.
-Require Import FairExecution.
-Require Import FinThreads.
-Require Import Execution_eco.
-Require Import imm_bob imm_s_ppo.
-Require Import imm_s_hb.
-Require Import imm_s.
-Require Import CombRelations.
+From imm Require Import Events.
+From imm Require Import Execution.
+From imm Require Import FinExecution.
+From imm Require Import FairExecution.
+From imm Require Import FinThreads.
+From imm Require Import Execution_eco.
+From imm Require Import imm_bob imm_s_ppo.
+From imm Require Import imm_s_hb.
+From imm Require Import imm_s.
+From imm Require Import CombRelations.
 From hahnExt Require Import HahnExt.
 
-Require Import TraversalOrder.
-Require Import TLSCoherency.
-Require Import IordCoherency.
+From imm Require Import TraversalOrder.
+From imm Require Import TLSCoherency.
+From imm Require Import IordCoherency.
 
 Set Implicit Arguments.
 

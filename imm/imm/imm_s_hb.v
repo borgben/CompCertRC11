@@ -5,9 +5,9 @@
 Require Import Classical Peano_dec.
 From hahn Require Import Hahn.
 
-Require Import Events.
-Require Import Execution.
-Require Import Execution_eco.
+From imm Require Import Events.
+From imm Require Import Execution.
+From imm Require Import Execution_eco.
 
 Set Implicit Arguments.
 

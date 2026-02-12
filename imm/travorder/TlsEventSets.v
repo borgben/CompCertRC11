@@ -1,11 +1,11 @@
 From hahn Require Import Hahn.
-Require Import TraversalOrder.
-Require Import TLSCoherency.
-Require Import IordCoherency.
-Require Import Events.
-Require Import Execution.
+From imm Require Import TraversalOrder.
+From imm Require Import TLSCoherency.
+From imm Require Import IordCoherency.
+From imm Require Import Events.
+From imm Require Import Execution.
 From hahnExt Require Import HahnExt.
-Require Import imm_s.
+From imm Require Import imm_s.
 
 Set Implicit Arguments.
 

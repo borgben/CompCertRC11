@@ -11,8 +11,8 @@ From imm Require Import TraversalOrder.
 From imm Require Import TLSCoherency.
 From imm Require Import IordCoherency.
 From imm Require Import SimClosure.
-Require Import TlsEventSets.
-Require Import EventsTraversalOrder.
+From imm Require Import TlsEventSets.
+From imm Require Import EventsTraversalOrder.
 
 Section Next.
   Variable G : execution.

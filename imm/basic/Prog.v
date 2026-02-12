@@ -1,6 +1,7 @@
 Require Import PeanoNat.
 From PromisingLib Require Import Basic Loc.
 From imm Require Import Events.
+Import Integers.
 
 Set Implicit Arguments.
 
@@ -9,7 +10,16 @@ Module RegSet := IdentSet.
 Module RegMap := IdentMap.
 Module RegFun := IdentFun.
 
-Module Const := Nat.
+(* Module Const := Nat. *)
+Module Const.
+  Definition t := Integers.int.
+  Definition eq_dec := Integers.Int.eq_dec.
+  Definition zero := Integers.Int.zero.
+  Definition one := Integers.Int.one.
+  Definition add := Integers.Int.add.
+  Definition sub := Integers.Int.sub.
+  Definition mul := Integers.Int.mul.
+End Const.
 
 Module Value.
   Inductive t :=

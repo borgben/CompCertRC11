@@ -2,17 +2,17 @@ From hahn Require Import Hahn.
 From hahnExt Require Import HahnExt.
 Require Import Lia.
 
-Require Import Events.
-Require Import Execution.
-Require Import Execution_eco.
-Require Import imm_bob.
-Require Import imm_s.
-Require Import imm_s_ppo.
-Require Import imm_s_rfppo.
-Require Import AuxEE.
-Require Import travorder.TraversalOrder.
-Require Import travorder.TLSCoherency. 
-Require Import CombRelations.
+From imm Require Import Events.
+From imm Require Import Execution.
+From imm Require Import Execution_eco.
+From imm Require Import imm_bob.
+From imm Require Import imm_s.
+From imm Require Import imm_s_ppo.
+From imm Require Import imm_s_rfppo.
+From imm Require Import AuxEE.
+From imm Require Import travorder.TraversalOrder.
+From imm Require Import travorder.TLSCoherency. 
+From imm Require Import CombRelations.
 
 
 Definition iord_coherent G sc tc :=

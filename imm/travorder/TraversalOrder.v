@@ -3,21 +3,21 @@ From hahn Require Import Hahn.
 From hahnExt Require Import HahnExt.
 Require Import Lia.
 
-Require Import Events.
-Require Import Execution.
-Require Import Execution_eco.
-Require Import imm_bob.
-Require Import imm_s.
-Require Import imm_s_ppo.
-Require Import imm_s_rfppo.
-Require Import FairExecution.
-Require Import ImmFair.
-Require Import CombRelations.
+From imm Require Import Events.
+From imm Require Import Execution.
+From imm Require Import Execution_eco.
+From imm Require Import imm_bob.
+From imm Require Import imm_s.
+From imm Require Import imm_s_ppo.
+From imm Require Import imm_s_rfppo.
+From imm Require Import FairExecution.
+From imm Require Import ImmFair.
+From imm Require Import CombRelations.
 Import ListNotations.
-Require Import HbFsupp.
-Require Import FinThreads.
-Require Import imm_s_hb.
-Require Import AuxEE.
+From imm Require Import HbFsupp.
+From imm Require Import FinThreads.
+From imm Require Import imm_s_hb.
+From imm Require Import AuxEE.
 
 Set Implicit Arguments.
 

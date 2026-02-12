@@ -1,21 +1,21 @@
 From hahn Require Import Hahn.
 From hahnExt Require Import HahnExt.
 
-Require Import Events Execution.
-Require Import Execution_eco.
-Require Import imm_s_hb.
-Require Import imm_s.
-Require Import imm_bob.
-Require Import imm_s_ppo.
-Require Import CombRelations.
-Require Import imm_s_rfppo.
-Require Import FinExecution.
+From imm Require Import Events Execution.
+From imm Require Import Execution_eco.
+From imm Require Import imm_s_hb.
+From imm Require Import imm_s.
+From imm Require Import imm_bob.
+From imm Require Import imm_s_ppo.
+From imm Require Import CombRelations.
+From imm Require Import imm_s_rfppo.
+From imm Require Import FinExecution.
 
-Require Import TraversalOrder.
-Require Import TLSCoherency.
-Require Import IordCoherency.
-Require Import TlsEventSets.
-Require Import AuxEE.
+From imm Require Import TraversalOrder.
+From imm Require Import TLSCoherency.
+From imm Require Import IordCoherency.
+From imm Require Import TlsEventSets.
+From imm Require Import AuxEE.
 
 Set Implicit Arguments.
 

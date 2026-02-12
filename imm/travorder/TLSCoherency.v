@@ -3,11 +3,11 @@ From hahn Require Import Hahn.
 From hahnExt Require Import HahnExt.
 Require Import Lia.
 
-Require Import Events.
-Require Import Execution.
-Require Import imm_bob.
-Require Import travorder.TraversalOrder.
-Require Import ImmFair.
+From imm Require Import Events.
+From imm Require Import Execution.
+From imm Require Import imm_bob.
+From imm Require Import travorder.TraversalOrder.
+From imm Require Import ImmFair.
 
 Import ListNotations.
 Set Implicit Arguments.

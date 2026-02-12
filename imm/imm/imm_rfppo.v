@@ -1,11 +1,11 @@
 (* Require Import imm_s imm_s_ppo imm_s_hb.  *)
-Require Import Events.
-Require Import Execution.
-Require Import Execution_eco.
-Require Import imm_hb imm_bob imm imm_ppo. 
+From imm Require Import Events.
+From imm Require Import Execution.
+From imm Require Import Execution_eco.
+From imm Require Import imm_hb imm_bob imm imm_ppo. 
 From hahn Require Import Hahn.
-Require Import ImmFair.
-Require Import FairExecution. 
+From imm Require Import ImmFair.
+From imm Require Import FairExecution. 
 
 
 Section ImmRfPpo.

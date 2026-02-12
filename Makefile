@@ -35,7 +35,7 @@ DIRS += export
 endif
 
 COQINCLUDES := $(foreach d, $(DIRS), -R $(d) compcert.$(d))
-DIRS += imm/basic imm/hardware
+DIRS += imm/basic imm/hardware imm/imm imm/travorder
 COQINCLUDES += -Q imm imm
 
 ifeq ($(LIBRARY_FLOCQ),local)
@@ -222,9 +222,15 @@ EXPORTLIB=
 endif
 
 # weakmemory/imm
-WM_IMM=Events.v Execution.v Execution_eco.v FinExecution.v FairExecution.v \
-  Prog.v ProgToExecution.v ProgToExecutionProperties.v \
-  RMWinstrProps.v Receptiveness.v Arm.v
+# ProgToExecution.v ProgToExecutionProperties.v
+WM_IMM=Events.v Execution.v Execution_eco.v \
+  FinExecution.v FairExecution.v Prog.v \
+  RMWinstrProps.v Receptiveness.v Arm.v \
+  CombRelations.v HbFsupp.v ImmFair.v Rel_opt.v Sc_opt.v \
+  SubExecution.v imm.v imm_bob.v imm_common_more.v \
+  imm_hb.v imm_ppo.v imm_rfppo.v imm_s.v imm_sToimm.v \
+  imm_s_hb.v imm_s_hb_hb.v imm_s_ppo.v imm_s_rfppo.v \
+  AuxEE.v EventsTraversalOrder.v IordCoherency.v Next.v ReserveClos.v ReserveInitClos.v SimClosure.v SimIordTraversal.v TLSCoherency.v TlsAux2.v TlsEventSets.v TlsViewRelHelpers.v TraversalOrder.v
 
 # All source files
 

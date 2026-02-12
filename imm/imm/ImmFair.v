@@ -1,11 +1,11 @@
-Require Import Events.
-Require Import Execution.
-Require Import Execution_eco.
-Require Import imm. 
-Require Import imm_s. 
-Require Import FairExecution.
+From imm Require Import Events.
+From imm Require Import Execution.
+From imm Require Import Execution_eco.
+From imm Require Import imm. 
+From imm Require Import imm_s. 
+From imm Require Import FairExecution.
 From hahn Require Import Hahn.
-Require Import FinExecution.
+From imm Require Import FinExecution.
 
 
 Definition imm_fair G := fsupp (⦗set_compl is_init⦘ ⨾ (imm.ar G)⁺).

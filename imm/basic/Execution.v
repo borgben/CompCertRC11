@@ -3,6 +3,7 @@ Require Import Classical Peano_dec.
 From hahn Require Import Hahn.
 From hahnExt Require Import HahnExt.
 From imm Require Import Events.
+Require Values.
 
 Set Implicit Arguments.
 
@@ -98,7 +99,7 @@ Record Wf :=
     wf_co_total : forall ol, is_total (E ∩₁ W ∩₁ (fun x => loc x = ol)) co ;
     co_irr : irreflexive co ;
     wf_init : forall l, (exists b, E b /\ loc b = Some l) -> E (InitEvent l) ;
-    wf_init_lab : forall l, lab (InitEvent l) = Astore Xpln Opln l 0 ;
+    wf_init_lab : forall l, lab (InitEvent l) = Astore Xpln Opln l Values.Vzero;
 
     rmw_dep_in_sb : rmw_dep ⊆ sb ;
     wf_rmw_depD : rmw_dep ≡ ⦗R⦘ ⨾ rmw_dep ⨾ ⦗R_ex⦘ ;

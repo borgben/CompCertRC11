@@ -1,13 +1,13 @@
 Require Import Lia.
 From hahn Require Import Hahn.
 From hahnExt Require Import HahnExt.
-Require Import Events.
-Require Import Execution.
-Require Import imm_s.
-Require Import TlsEventSets.
-Require Import TraversalOrder.
-Require Import TLSCoherency.
-Require Import IordCoherency.
+From imm Require Import Events.
+From imm Require Import Execution.
+From imm Require Import imm_s.
+From imm Require Import TlsEventSets.
+From imm Require Import TraversalOrder.
+From imm Require Import TLSCoherency.
+From imm Require Import IordCoherency.
 
 Set Implicit Arguments.
 
