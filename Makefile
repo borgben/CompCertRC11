@@ -222,10 +222,9 @@ EXPORTLIB=
 endif
 
 # weakmemory/imm
-# ProgToExecution.v ProgToExecutionProperties.v
+# ProgToExecution.v ProgToExecutionProperties.v RMWinstrProps.v Receptiveness.v
 WM_IMM=Events.v Execution.v Execution_eco.v \
-  FinExecution.v FairExecution.v Prog.v \
-  RMWinstrProps.v Receptiveness.v Arm.v \
+  FinExecution.v FairExecution.v Prog.v Arm.v imm_sToARM.v immToARMhelper.v \
   CombRelations.v HbFsupp.v ImmFair.v Rel_opt.v Sc_opt.v \
   SubExecution.v imm.v imm_bob.v imm_common_more.v \
   imm_hb.v imm_ppo.v imm_rfppo.v imm_s.v imm_sToimm.v \

@@ -636,7 +636,6 @@ Theorem step_simulation:
   \/ (measure S2 < measure S1 /\ t = E0 /\ match_states S2 S1')%nat.
 Proof.
   induction 1; intros; inv MS.
-
 - (* Mlabel *)
   left.
   eapply exec_straight_steps; eauto.
