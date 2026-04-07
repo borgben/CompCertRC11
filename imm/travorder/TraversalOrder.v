@@ -40,7 +40,7 @@ Definition ta_propagate_tid ta :=
   | _              => tid_init
   end.
 
-Definition trav_label : Set := trav_action * actid.
+Definition trav_label : Type := (trav_action * actid)%type.
 Definition action : trav_label -> trav_action := fst.
 Definition event  : trav_label -> actid       := snd.
 Definition mkTL ta e : trav_label := (ta, e).

@@ -951,7 +951,7 @@ Lemma simulation_plus:
   forall s1 t s1', Plus L1 s1 t s1' ->
   forall i s2, match_states i s1 s2 ->
   (exists i', exists s2', Plus L2 s2 t s2' /\ match_states i' s1' s2')
-  \/ (exists i', clos_trans _ order i' i /\ t = E0 /\ match_states i' s1' s2).
+  \/ (exists i', clos_trans order i' i /\ t = E0 /\ match_states i' s1' s2).
 Proof.
   induction 1 using plus_ind2; intros.
 (* base case *)
@@ -1008,7 +1008,7 @@ Proof.
   destruct S23 as [index' order' match_states' props'].
 
   set (ff_index := (index' * index)%type).
-  set (ff_order := lex_ord (clos_trans _ order') order).
+  set (ff_order := lex_ord (clos_trans order') order).
   set (ff_match_states := fun (i: ff_index) (s1: state L1) (s3: state L3) =>
                              exists s2, match_states (snd i) s1 s2 /\ match_states' (fst i) s2 s3).
   apply Forward_simulation with ff_order ff_match_states; constructor.
@@ -1430,7 +1430,7 @@ Lemma bsim_E0_plus:
   forall s2 t s2', Plus L2 s2 t s2' -> t = E0 ->
   forall i s1, match_states i s1 s2 -> safe L1 s1 ->
      (exists i', exists s1', Plus L1 s1 E0 s1' /\ match_states i' s1' s2')
-  \/ (exists i', clos_trans _ order i' i /\ match_states i' s1 s2').
+  \/ (exists i', clos_trans order i' i /\ match_states i' s1 s2').
 Proof.
   induction 1 using plus_ind2; intros; subst t.
 - (* base case *)
@@ -1479,7 +1479,7 @@ Context index' order' match_states' (S23: bsim_properties L2 L3 index' order' ma
 
 Let bb_index : Type := (index * index')%type.
 
-Definition bb_order : bb_index -> bb_index -> Prop := lex_ord (clos_trans _ order) order'.
+Definition bb_order : bb_index -> bb_index -> Prop := lex_ord (clos_trans order) order'.
 
 Inductive bb_match_states: bb_index -> state L1 -> state L3 -> Prop :=
   | bb_match_later: forall i1 i2 s1 s3 s2x s2y,

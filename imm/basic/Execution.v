@@ -99,7 +99,7 @@ Record Wf :=
     wf_co_total : forall ol, is_total (E ∩₁ W ∩₁ (fun x => loc x = ol)) co ;
     co_irr : irreflexive co ;
     wf_init : forall l, (exists b, E b /\ loc b = Some l) -> E (InitEvent l) ;
-    wf_init_lab : forall l, lab (InitEvent l) = Astore Xpln Opln l Values.Vzero;
+    wf_init_lab : forall l, lab (InitEvent l) = Astore Xpln Opln l Values.Vundef;
 
     rmw_dep_in_sb : rmw_dep ⊆ sb ;
     wf_rmw_depD : rmw_dep ≡ ⦗R⦘ ⨾ rmw_dep ⨾ ⦗R_ex⦘ ;

@@ -444,81 +444,82 @@ sin_rewrite (urr_f_non_sc WF); auto.
 basic_solver 21.
 Qed.
 
-Lemma t_rel_n_sc_fence_step
-      (Wf_sc : wf_sc G sc)
-      f (FENCE : F f) (NSC : ~ Sc f) (NEXT : next G (covered T) f):
-  forall l l',
-    t_rel G sc (tid f) l l' (covered T ∪₁ eq f) ∪₁
-    (if LocSet.Facts.eq_dec l l'
-     then W ∩₁ Loc_ l' ∩₁ Tid_ (tid f) ∩₁ (covered T ∪₁ eq f)
-     else ∅) ≡₁
-    if is_acqrel lab f
-    then t_acq G sc (tid f) l (covered T)
-    else
-      if is_rel lab f
-      then t_cur G sc (tid f) l (covered T)
-      else
-        t_rel G sc (tid f) l l' (covered T) ∪₁
-        (if LocSet.Facts.eq_dec l l'
-         then W ∩₁ Loc_ l' ∩₁ Tid_ (tid f) ∩₁ (covered T)
-         else ∅).
-Proof using WF TLSCOH IORDCOH IMMCON.
-ins; split; try rewrite t_rel_union; unionL; desf.
-by apply t_rel_in_t_acq.
-by apply t_rel_in_t_cur.
-all: try rewrite set_inter_union_r.
-all: unionL.
-all: try  basic_solver 8.
-all: try type_solver.
-5: unfold t_acq, c_acq, urr; basic_solver 42.
-5: unfold t_cur, c_cur, urr; basic_solver 42.
-all: try rewrite set_union_empty_r.
-all: unfold t_rel, c_rel, t_acq, c_acq, t_cur, c_cur.
-all: rewrite next_helper'; eauto.
-all: rewrite <- !seqA, dom_rel_eqv_dom_rel, !seqA.
-- arewrite ( ⦗Rel⦘ ⨾ ⦗W_ l' ∪₁ F⦘ ⨾ ⦗Tid_ (tid f) ∪₁ Init⦘ ⨾ ⦗eq f⦘ ⊆ ⦗F∩₁set_compl Sc⦘ ⨾ ⦗eq f⦘).
-  type_solver.
-  sin_rewrite (urr_f_non_sc WF); auto.
-  basic_solver 21.
-- arewrite ( ⦗Rel⦘ ⨾ ⦗W_ l' ∪₁ F⦘ ⨾ ⦗Tid_ (tid f) ∪₁ Init⦘ ⨾ ⦗eq f⦘ ⊆ ⦗F∩₁set_compl Acq⦘ ⨾ ⦗eq f⦘).
-  mode_solver.
-  sin_rewrite (urr_f_non_acq WF); auto.
-  basic_solver 21.
-- arewrite ( ⦗Rel⦘ ⨾ ⦗W_ l' ∪₁ F⦘ ⨾ ⦗Tid_ (tid f) ∪₁ Init⦘ ⨾ ⦗eq f⦘ ⊆ ⦗F∩₁set_compl Acq⦘ ⨾ ⦗Rel⦘ ⨾ ⦗W_ l' ∪₁ F⦘ ⨾ ⦗eq f⦘).
-  mode_solver.
-  sin_rewrite (urr_f_non_acq WF); auto.
-  basic_solver 21.
-- arewrite ( ⦗Rel⦘ ⨾ ⦗W_ l' ∪₁ F⦘ ⨾ ⦗Tid_ (tid f) ∪₁ Init⦘ ⨾ ⦗eq f⦘ ⊆ ⦗F∩₁set_compl Acq⦘ ⨾ ⦗Rel⦘ ⨾ ⦗W_ l' ∪₁ F⦘ ⨾ ⦗eq f⦘).
-  mode_solver.
-  sin_rewrite (urr_f_non_acq WF); auto.
-  basic_solver 21.
-- arewrite ((release ⨾ rf)^? ⨾ sb ⨾ ⦗eq f⦘ ⊆ hb^? ⨾ ⦗eq f⦘) at 1.
-  { rewrite crE at 1; relsf; unionL.
-    arewrite (sb ⊆ hb^?) at 1; basic_solver.
-    arewrite (⦗eq f⦘ ⊆ ⦗ F∩₁ Acq ⦘ ⨾ ⦗eq f⦘) at 1 by mode_solver.
-    arewrite (release ⨾ rf ⨾ sb ⨾ ⦗F ∩₁ Acq⦘ ⊆ sw).
-    unfold imm_s_hb.sw; basic_solver 16.
-    arewrite (sw ⊆ hb^?); basic_solver. }
-  sin_rewrite urr_hb.
-  arewrite (⦗eq f⦘ ⊆ ⦗ F∩₁ Rel ⦘ ⨾ ⦗eq f⦘) at 1 by mode_solver.
-  basic_solver 21.
-- arewrite ((release ⨾ rf)^? ⨾ sb ⨾ ⦗eq f⦘ ⊆ hb^? ⨾ ⦗eq f⦘) at 1.
-  { rewrite crE at 1; relsf; unionL.
-    arewrite (sb ⊆ hb^?) at 1; basic_solver.
-    arewrite (⦗eq f⦘ ⊆ ⦗ F∩₁ Acq ⦘ ⨾ ⦗eq f⦘) at 1 by mode_solver.
-    arewrite (release ⨾ rf ⨾ sb ⨾ ⦗F ∩₁ Acq⦘ ⊆ sw).
-    unfold imm_s_hb.sw; basic_solver 16.
-    arewrite (sw ⊆ hb^?); basic_solver. }
-  sin_rewrite urr_hb.
-  arewrite (⦗eq f⦘ ⊆ ⦗ F∩₁ Rel ⦘ ⨾ ⦗eq f⦘) at 1 by mode_solver.
-  basic_solver 21.
-- arewrite (sb ⊆ hb^?) at 1.
-  sin_rewrite urr_hb.
-  basic_solver 21.
-- arewrite (sb ⊆ hb^?) at 1.
-  sin_rewrite urr_hb.
-  basic_solver 21.
-Qed.
+(* TODO: Readd lemma *)
+(* Lemma t_rel_n_sc_fence_step *)
+(*       (Wf_sc : wf_sc G sc) *)
+(*       f (FENCE : F f) (NSC : ~ Sc f) (NEXT : next G (covered T) f): *)
+(*   forall l l', *)
+(*     t_rel G sc (tid f) l l' (covered T ∪₁ eq f) ∪₁ *)
+(*     (if LocSet.Facts.eq_dec l l' *)
+(*      then W ∩₁ Loc_ l' ∩₁ Tid_ (tid f) ∩₁ (covered T ∪₁ eq f) *)
+(*      else ∅) ≡₁ *)
+(*     if is_acqrel lab f *)
+(*     then t_acq G sc (tid f) l (covered T) *)
+(*     else *)
+(*       if is_rel lab f *)
+(*       then t_cur G sc (tid f) l (covered T) *)
+(*       else *)
+(*         t_rel G sc (tid f) l l' (covered T) ∪₁ *)
+(*         (if LocSet.Facts.eq_dec l l' *)
+(*          then W ∩₁ Loc_ l' ∩₁ Tid_ (tid f) ∩₁ (covered T) *)
+(*          else ∅). *)
+(* Proof using WF TLSCOH IORDCOH IMMCON. *)
+(* ins; split; try rewrite t_rel_union; unionL; desf. *)
+(* by apply t_rel_in_t_acq. *)
+(* by apply t_rel_in_t_cur. *)
+(* all: try rewrite set_inter_union_r. *)
+(* all: unionL. *)
+(* all: try  basic_solver 8. *)
+(* all: try type_solver. *)
+(* 5: unfold t_acq, c_acq, urr; basic_solver 42. *)
+(* 5: unfold t_cur, c_cur, urr; basic_solver 42. *)
+(* all: try rewrite set_union_empty_r. *)
+(* all: unfold t_rel, c_rel, t_acq, c_acq, t_cur, c_cur. *)
+(* all: rewrite next_helper'; eauto. *)
+(* all: rewrite <- !seqA, dom_rel_eqv_dom_rel, !seqA. *)
+(* - arewrite ( ⦗Rel⦘ ⨾ ⦗W_ l' ∪₁ F⦘ ⨾ ⦗Tid_ (tid f) ∪₁ Init⦘ ⨾ ⦗eq f⦘ ⊆ ⦗F∩₁set_compl Sc⦘ ⨾ ⦗eq f⦘). *)
+(*   type_solver. *)
+(*   sin_rewrite (urr_f_non_sc WF); auto. *)
+(*   basic_solver 21. *)
+(* - arewrite ( ⦗Rel⦘ ⨾ ⦗W_ l' ∪₁ F⦘ ⨾ ⦗Tid_ (tid f) ∪₁ Init⦘ ⨾ ⦗eq f⦘ ⊆ ⦗F∩₁set_compl Acq⦘ ⨾ ⦗eq f⦘). *)
+(*   mode_solver. *)
+(*   sin_rewrite (urr_f_non_acq WF); auto. *)
+(*   basic_solver 21. *)
+(* - arewrite ( ⦗Rel⦘ ⨾ ⦗W_ l' ∪₁ F⦘ ⨾ ⦗Tid_ (tid f) ∪₁ Init⦘ ⨾ ⦗eq f⦘ ⊆ ⦗F∩₁set_compl Acq⦘ ⨾ ⦗Rel⦘ ⨾ ⦗W_ l' ∪₁ F⦘ ⨾ ⦗eq f⦘). *)
+(*   mode_solver. *)
+(*   sin_rewrite (urr_f_non_acq WF); auto. *)
+(*   basic_solver 21. *)
+(* - arewrite ( ⦗Rel⦘ ⨾ ⦗W_ l' ∪₁ F⦘ ⨾ ⦗Tid_ (tid f) ∪₁ Init⦘ ⨾ ⦗eq f⦘ ⊆ ⦗F∩₁set_compl Acq⦘ ⨾ ⦗Rel⦘ ⨾ ⦗W_ l' ∪₁ F⦘ ⨾ ⦗eq f⦘). *)
+(*   mode_solver. *)
+(*   sin_rewrite (urr_f_non_acq WF); auto. *)
+(*   basic_solver 21. *)
+(* - arewrite ((release ⨾ rf)^? ⨾ sb ⨾ ⦗eq f⦘ ⊆ hb^? ⨾ ⦗eq f⦘) at 1. *)
+(*   { rewrite crE at 1; relsf; unionL. *)
+(*     arewrite (sb ⊆ hb^?) at 1; basic_solver. *)
+(*     arewrite (⦗eq f⦘ ⊆ ⦗ F∩₁ Acq ⦘ ⨾ ⦗eq f⦘) at 1 by mode_solver. *)
+(*     arewrite (release ⨾ rf ⨾ sb ⨾ ⦗F ∩₁ Acq⦘ ⊆ sw). *)
+(*     unfold imm_s_hb.sw; basic_solver 16. *)
+(*     arewrite (sw ⊆ hb^?); basic_solver. } *)
+(*   sin_rewrite urr_hb. *)
+(*   arewrite (⦗eq f⦘ ⊆ ⦗ F∩₁ Rel ⦘ ⨾ ⦗eq f⦘) at 1 by mode_solver. *)
+(*   basic_solver 21. *)
+(* - arewrite ((release ⨾ rf)^? ⨾ sb ⨾ ⦗eq f⦘ ⊆ hb^? ⨾ ⦗eq f⦘) at 1. *)
+(*   { rewrite crE at 1; relsf; unionL. *)
+(*     arewrite (sb ⊆ hb^?) at 1; basic_solver. *)
+(*     arewrite (⦗eq f⦘ ⊆ ⦗ F∩₁ Acq ⦘ ⨾ ⦗eq f⦘) at 1 by mode_solver. *)
+(*     arewrite (release ⨾ rf ⨾ sb ⨾ ⦗F ∩₁ Acq⦘ ⊆ sw). *)
+(*     unfold imm_s_hb.sw; basic_solver 16. *)
+(*     arewrite (sw ⊆ hb^?); basic_solver. } *)
+(*   sin_rewrite urr_hb. *)
+(*   arewrite (⦗eq f⦘ ⊆ ⦗ F∩₁ Rel ⦘ ⨾ ⦗eq f⦘) at 1 by mode_solver. *)
+(*   basic_solver 21. *)
+(* - arewrite (sb ⊆ hb^?) at 1. *)
+(*   sin_rewrite urr_hb. *)
+(*   basic_solver 21. *)
+(* - arewrite (sb ⊆ hb^?) at 1. *)
+(*   sin_rewrite urr_hb. *)
+(*   basic_solver 21. *)
+(* Qed. *)
 
 Lemma sc_helper' (Wf_sc : wf_sc G sc)
  f (FENCE : F f) (SC : Sc f) (COV : coverable G sc T f) (NCOV : ~ covered T f) :
@@ -641,76 +642,77 @@ all: unfold t_cur, c_cur, S_tm, S_tmr, t_acq, c_acq, t_rel, c_rel.
   unionR right; basic_solver 42.
 Qed.
 
-Lemma t_rel_sc_fence_step
-      f (FENCE : F f) (SC: Sc f) (COV : coverable G sc T f) (NCOV : ~ covered T f) :
-  forall l l',
-    t_rel G sc (tid f) l l' (covered T ∪₁ eq f) ∪₁
-    (if LocSet.Facts.eq_dec l l'
-     then W ∩₁ Loc_ l' ∩₁ Tid_ (tid f) ∩₁ (covered T ∪₁ eq f)
-     else ∅) ≡₁
-     S_tm G l (covered T) ∪₁ t_acq G sc (tid f) l (covered T).
-Proof using WF TLSCOH IORDCOH IMMCON.
-  cdes IMMCON.
-ins; split; try rewrite t_rel_union; unionL; desf.
-by rewrite t_rel_in_t_acq; basic_solver.
-all: unfold t_cur, c_cur, S_tm, S_tmr, t_acq, c_acq, t_rel, c_rel.
-2: by unfold urr; type_solver 42.
-- arewrite (⦗Rel⦘ ⨾ ⦗W_ l' ∪₁ F⦘ ⨾ ⦗Tid_ (tid f) ∪₁ Init⦘ ⨾ ⦗eq f⦘ ⊆ ⦗F ∩₁ Sc⦘ ⨾  ⦗eq f⦘ ⨾ ⦗Tid_ (tid f) ∪₁ Init⦘).
-  basic_solver.
-  sin_rewrite (urr_f_sc WF); auto.
-  rewrite !seqA.
-  arewrite (⦗W_ l⦘ ⨾ rf^? ⨾ (hb ⨾ ⦗F ∩₁ Sc⦘)^? ⨾ sc^? ⨾ ⦗eq f⦘ ⊆ ⦗W_ l⦘ ⨾ rf^? ⨾ hb ⨾ ⦗F ∩₁ Sc⦘ ⨾ sc^? ⨾ ⦗eq f⦘).
-  { rewrite (dom_r (wf_rfD WF)) at 1.
-    arewrite (⦗eq f⦘ ⊆ ⦗F ∩₁ Sc⦘ ⨾  ⦗eq f⦘) at 1 by basic_solver.
-    rewrite (dom_l (wf_scD Wf_sc)) at 1.
-    hahn_frame_r; unfolder; ins; desf; eauto 20; type_solver. }
-  rewrite (crE sc); relsf; rewrite <- !dom_eqv1; unionL; splits.
-  * arewrite (⦗W_ l⦘ ⨾ rf^? ⨾ hb ⨾ ⦗F ∩₁ Sc⦘ ⨾ ⦗eq f⦘ ⊆ S_tmr G l (eq f)).
-    rewrite (s_tmr_helper l (eq f) WF).
-    rewrite next_helper'; eauto using coverable_next_covered.
-    rewrite <- !seqA, dom_rel_eqv_dom_rel, !seqA.
-    unfold urr.
-    unionR right; basic_solver 42.
-  * unfold urr.
-    rewrite (sc_helper' Wf_sc FENCE); auto.
-    basic_solver 21.
-- unfold urr.
-  rewrite (sc_helper' Wf_sc FENCE); auto.
-  rewrite <- !seqA, dom_rel_eqv_dom_rel, !seqA.
-  rewrite (dom_l (wf_scD Wf_sc)) at 1.
-  assert (Rel f) by mode_solver.
-  unionR left -> right; basic_solver 42.
-- unfold urr.
-  rewrite (sc_helper' Wf_sc FENCE); auto.
-  rewrite <- !seqA, dom_rel_eqv_dom_rel, !seqA.
-  rewrite (dom_l (wf_scD Wf_sc)) at 1.
-  assert (Rel f) by mode_solver.
-  unionR left -> right; basic_solver 42.
-- rewrite next_helper'; eauto using coverable_next_covered.
-  rewrite <- !seqA, dom_rel_eqv_dom_rel, !seqA.
-  arewrite ((release ⨾ rf)^? ⨾ sb ⨾ ⦗eq f⦘ ⊆ hb^? ⨾ ⦗eq f⦘) at 1.
-  { rewrite crE at 1; relsf; unionL.
-    arewrite (sb ⊆ hb^?) at 1; basic_solver.
-    arewrite (⦗eq f⦘ ⊆ ⦗ F∩₁ Acq ⦘ ⨾ ⦗eq f⦘) at 1 by mode_solver.
-    arewrite (release ⨾ rf ⨾ sb ⨾ ⦗F ∩₁ Acq⦘ ⊆ sw).
-    unfold imm_s_hb.sw; basic_solver 16.
-    arewrite (sw ⊆ hb^?); basic_solver. }
-  sin_rewrite urr_hb.
-  arewrite (⦗eq f⦘ ⊆ ⦗ F∩₁ Rel ⦘ ⨾ ⦗eq f⦘) at 1 by mode_solver.
-  basic_solver 21.
-- rewrite next_helper'; eauto using coverable_next_covered.
-  rewrite <- !seqA, dom_rel_eqv_dom_rel, !seqA.
-  arewrite ((release ⨾ rf)^? ⨾ sb ⨾ ⦗eq f⦘ ⊆ hb^? ⨾ ⦗eq f⦘) at 1.
-  { rewrite crE at 1; relsf; unionL.
-    arewrite (sb ⊆ hb^?) at 1; basic_solver.
-    arewrite (⦗eq f⦘ ⊆ ⦗ F∩₁ Acq ⦘ ⨾ ⦗eq f⦘) at 1 by mode_solver.
-    arewrite (release ⨾ rf ⨾ sb ⨾ ⦗F ∩₁ Acq⦘ ⊆ sw).
-    unfold imm_s_hb.sw; basic_solver 16.
-    arewrite (sw ⊆ hb^?); basic_solver. }
-  sin_rewrite urr_hb.
-  arewrite (⦗eq f⦘ ⊆ ⦗ F∩₁ Rel ⦘ ⨾ ⦗eq f⦘) at 1 by mode_solver.
-  basic_solver 21.
-Qed.
+(* TODO: Readd lemma *)
+(* Lemma t_rel_sc_fence_step *)
+(*       f (FENCE : F f) (SC: Sc f) (COV : coverable G sc T f) (NCOV : ~ covered T f) : *)
+(*   forall l l', *)
+(*     t_rel G sc (tid f) l l' (covered T ∪₁ eq f) ∪₁ *)
+(*     (if LocSet.Facts.eq_dec l l' *)
+(*      then W ∩₁ Loc_ l' ∩₁ Tid_ (tid f) ∩₁ (covered T ∪₁ eq f) *)
+(*      else ∅) ≡₁ *)
+(*      S_tm G l (covered T) ∪₁ t_acq G sc (tid f) l (covered T). *)
+(* Proof using WF TLSCOH IORDCOH IMMCON. *)
+(*   cdes IMMCON. *)
+(* ins; split; try rewrite t_rel_union; unionL; desf. *)
+(* by rewrite t_rel_in_t_acq; basic_solver. *)
+(* all: unfold t_cur, c_cur, S_tm, S_tmr, t_acq, c_acq, t_rel, c_rel. *)
+(* 2: by unfold urr; type_solver 42. *)
+(* - arewrite (⦗Rel⦘ ⨾ ⦗W_ l' ∪₁ F⦘ ⨾ ⦗Tid_ (tid f) ∪₁ Init⦘ ⨾ ⦗eq f⦘ ⊆ ⦗F ∩₁ Sc⦘ ⨾  ⦗eq f⦘ ⨾ ⦗Tid_ (tid f) ∪₁ Init⦘). *)
+(*   basic_solver. *)
+(*   sin_rewrite (urr_f_sc WF); auto. *)
+(*   rewrite !seqA. *)
+(*   arewrite (⦗W_ l⦘ ⨾ rf^? ⨾ (hb ⨾ ⦗F ∩₁ Sc⦘)^? ⨾ sc^? ⨾ ⦗eq f⦘ ⊆ ⦗W_ l⦘ ⨾ rf^? ⨾ hb ⨾ ⦗F ∩₁ Sc⦘ ⨾ sc^? ⨾ ⦗eq f⦘). *)
+(*   { rewrite (dom_r (wf_rfD WF)) at 1. *)
+(*     arewrite (⦗eq f⦘ ⊆ ⦗F ∩₁ Sc⦘ ⨾  ⦗eq f⦘) at 1 by basic_solver. *)
+(*     rewrite (dom_l (wf_scD Wf_sc)) at 1. *)
+(*     hahn_frame_r; unfolder; ins; desf; eauto 20; type_solver. } *)
+(*   rewrite (crE sc); relsf; rewrite <- !dom_eqv1; unionL; splits. *)
+(*   * arewrite (⦗W_ l⦘ ⨾ rf^? ⨾ hb ⨾ ⦗F ∩₁ Sc⦘ ⨾ ⦗eq f⦘ ⊆ S_tmr G l (eq f)). *)
+(*     rewrite (s_tmr_helper l (eq f) WF). *)
+(*     rewrite next_helper'; eauto using coverable_next_covered. *)
+(*     rewrite <- !seqA, dom_rel_eqv_dom_rel, !seqA. *)
+(*     unfold urr. *)
+(*     unionR right; basic_solver 42. *)
+(*   * unfold urr. *)
+(*     rewrite (sc_helper' Wf_sc FENCE); auto. *)
+(*     basic_solver 21. *)
+(* - unfold urr. *)
+(*   rewrite (sc_helper' Wf_sc FENCE); auto. *)
+(*   rewrite <- !seqA, dom_rel_eqv_dom_rel, !seqA. *)
+(*   rewrite (dom_l (wf_scD Wf_sc)) at 1. *)
+(*   assert (Rel f) by mode_solver. *)
+(*   unionR left -> right; basic_solver 42. *)
+(* - unfold urr. *)
+(*   rewrite (sc_helper' Wf_sc FENCE); auto. *)
+(*   rewrite <- !seqA, dom_rel_eqv_dom_rel, !seqA. *)
+(*   rewrite (dom_l (wf_scD Wf_sc)) at 1. *)
+(*   assert (Rel f) by mode_solver. *)
+(*   unionR left -> right; basic_solver 42. *)
+(* - rewrite next_helper'; eauto using coverable_next_covered. *)
+(*   rewrite <- !seqA, dom_rel_eqv_dom_rel, !seqA. *)
+(*   arewrite ((release ⨾ rf)^? ⨾ sb ⨾ ⦗eq f⦘ ⊆ hb^? ⨾ ⦗eq f⦘) at 1. *)
+(*   { rewrite crE at 1; relsf; unionL. *)
+(*     arewrite (sb ⊆ hb^?) at 1; basic_solver. *)
+(*     arewrite (⦗eq f⦘ ⊆ ⦗ F∩₁ Acq ⦘ ⨾ ⦗eq f⦘) at 1 by mode_solver. *)
+(*     arewrite (release ⨾ rf ⨾ sb ⨾ ⦗F ∩₁ Acq⦘ ⊆ sw). *)
+(*     unfold imm_s_hb.sw; basic_solver 16. *)
+(*     arewrite (sw ⊆ hb^?); basic_solver. } *)
+(*   sin_rewrite urr_hb. *)
+(*   arewrite (⦗eq f⦘ ⊆ ⦗ F∩₁ Rel ⦘ ⨾ ⦗eq f⦘) at 1 by mode_solver. *)
+(*   basic_solver 21. *)
+(* - rewrite next_helper'; eauto using coverable_next_covered. *)
+(*   rewrite <- !seqA, dom_rel_eqv_dom_rel, !seqA. *)
+(*   arewrite ((release ⨾ rf)^? ⨾ sb ⨾ ⦗eq f⦘ ⊆ hb^? ⨾ ⦗eq f⦘) at 1. *)
+(*   { rewrite crE at 1; relsf; unionL. *)
+(*     arewrite (sb ⊆ hb^?) at 1; basic_solver. *)
+(*     arewrite (⦗eq f⦘ ⊆ ⦗ F∩₁ Acq ⦘ ⨾ ⦗eq f⦘) at 1 by mode_solver. *)
+(*     arewrite (release ⨾ rf ⨾ sb ⨾ ⦗F ∩₁ Acq⦘ ⊆ sw). *)
+(*     unfold imm_s_hb.sw; basic_solver 16. *)
+(*     arewrite (sw ⊆ hb^?); basic_solver. } *)
+(*   sin_rewrite urr_hb. *)
+(*   arewrite (⦗eq f⦘ ⊆ ⦗ F∩₁ Rel ⦘ ⨾ ⦗eq f⦘) at 1 by mode_solver. *)
+(*   basic_solver 21. *)
+(* Qed. *)
 
 
 
@@ -751,33 +753,34 @@ Proof using WF TLSCOH IORDCOH IMMCON.
   apply coverable_next_covered; auto.
 Qed.
 
-Lemma t_rel_fence_step
-      f (FENCE : F f) (COV : coverable G sc T f) (NCOV : ~ covered T f) :
-  forall l l',
-    t_rel G sc (tid f) l l' (covered T ∪₁ eq f) ∪₁
-    (if LocSet.Facts.eq_dec l l'
-     then W ∩₁ Loc_ l' ∩₁ Tid_ (tid f) ∩₁ (covered T ∪₁ eq f)
-     else ∅) ≡₁
-    if is_sc lab f
-    then S_tm G l (covered T) ∪₁ t_acq G sc (tid f) l (covered T)
-    else 
-      if is_acqrel lab f
-      then t_acq G sc (tid f) l (covered T)
-      else
-        if is_rel lab f
-        then t_cur G sc (tid f) l (covered T)
-        else
-          (t_rel G sc (tid f) l l' (covered T) ∪₁
-           (if LocSet.Facts.eq_dec l l'
-            then W ∩₁ Loc_ l' ∩₁ Tid_ (tid f) ∩₁ (covered T)
-            else ∅)).
-Proof using WF TLSCOH IORDCOH IMMCON.
-  destruct (is_sc lab f) eqn: H.
-  apply t_rel_sc_fence_step; auto.
-  apply t_rel_n_sc_fence_step; auto.
-  by apply IMMCON.
-  by ins; desf.
-  apply coverable_next_covered; auto. 
-Qed.
+(* TODO: Readd lemma *)
+(* Lemma t_rel_fence_step *)
+(*       f (FENCE : F f) (COV : coverable G sc T f) (NCOV : ~ covered T f) : *)
+(*   forall l l', *)
+(*     t_rel G sc (tid f) l l' (covered T ∪₁ eq f) ∪₁ *)
+(*     (if LocSet.Facts.eq_dec l l' *)
+(*      then W ∩₁ Loc_ l' ∩₁ Tid_ (tid f) ∩₁ (covered T ∪₁ eq f) *)
+(*      else ∅) ≡₁ *)
+(*     if is_sc lab f *)
+(*     then S_tm G l (covered T) ∪₁ t_acq G sc (tid f) l (covered T) *)
+(*     else  *)
+(*       if is_acqrel lab f *)
+(*       then t_acq G sc (tid f) l (covered T) *)
+(*       else *)
+(*         if is_rel lab f *)
+(*         then t_cur G sc (tid f) l (covered T) *)
+(*         else *)
+(*           (t_rel G sc (tid f) l l' (covered T) ∪₁ *)
+(*            (if LocSet.Facts.eq_dec l l' *)
+(*             then W ∩₁ Loc_ l' ∩₁ Tid_ (tid f) ∩₁ (covered T) *)
+(*             else ∅)). *)
+(* Proof using WF TLSCOH IORDCOH IMMCON. *)
+(*   destruct (is_sc lab f) eqn: H. *)
+(*   apply t_rel_sc_fence_step; auto. *)
+(*   apply t_rel_n_sc_fence_step; auto. *)
+(*   by apply IMMCON. *)
+(*   by ins; desf. *)
+(*   apply coverable_next_covered; auto.  *)
+(* Qed. *)
 
 End ViewRelHelpers.

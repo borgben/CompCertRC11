@@ -19,11 +19,23 @@
 From Coq Require Import String.
 Require Import Coqlib.
 Require Intv.
+From imm Require Events.
 Require Import AST Integers Floats Values Memory Globalenvs Builtins.
 Local Open Scope asttyp_scope.
 
 (** Backwards compatibility for Hint Rewrite locality attributes. *)
 Set Warnings "-unsupported-attributes".
+
+(** * Execution graph events and traces *)
+Record execution_event := mkEEvent {
+  EE_id : Events.actid;
+  EE_label : Events.label;
+  EE_data : Events.actid -> Prop;
+  EE_addr : Events.actid -> Prop;
+  EE_ctrl : Events.actid -> Prop;
+}.
+Definition exec_trace := list execution_event.
+Definition EE0: exec_trace := nil.
 
 (** * Events and traces *)
 

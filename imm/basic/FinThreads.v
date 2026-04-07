@@ -1,7 +1,8 @@
 Require Import Program.Basics.
 From hahn Require Import Hahn.
-From imm Require Import Execution Events.
 Require Import Lia.
+From imm Require Import Events.
+From imm Require Import Execution.
 From hahnExt Require Import HahnExt.
 
 Definition fin_threads G := set_finite (threads_set G).

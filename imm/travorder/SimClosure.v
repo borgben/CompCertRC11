@@ -258,7 +258,7 @@ Proof using. ins. exists (mkTL ta_cover y). vauto. Qed.
 (* TODO: add to auto lib *)
 Lemma action_sur:
   forall y : trav_action, exists x : trav_label, action x = y. 
-Proof using. ins. exists (mkTL y (InitEvent tid_init)). vauto. Qed.
+Proof using. ins. exists (mkTL y (InitEvent Values.Vundef)). vauto. Qed.
 
 Lemma rmw_cover_simpl WF tc:
   codom_rel (event ↓ (⦗covered tc⦘ ⨾ rmw)) ⊆₁

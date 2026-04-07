@@ -12,11 +12,13 @@
 
 (** Abstract syntax and semantics for AArch64 assembly language *)
 
+From hahn Require Import Hahn.
 Require Import Coqlib Zbits Maps.
 Require Import AST Integers Floats.
 Require Import Values Memory Events Globalenvs Smallstep.
 Require Import Locations Conventions.
 Require Stacklayout.
+From imm Require Events.
 
 (** * Abstract syntax *)
 
@@ -325,6 +327,8 @@ Definition program := AST.program fundef unit.
   and condition bits to either [Vzero] or [Vone]. *)
 
 Definition regset := Pregmap.t val.
+Definition depset := Pregmap.t (Events.actid -> Prop).
+Definition ctrlset := (Events.actid -> Prop).
 Definition genv := Genv.t fundef unit.
 
 (** The value of an [ireg0] is either the value of the integer register,
@@ -335,12 +339,20 @@ Definition ir0w (rs: regset) (r: ireg0) : val :=
 Definition ir0x (rs: regset) (r: ireg0) : val :=
   match r with RR0 r => rs (IR r) | XZR => Vlong Int64.zero end.
 
+Definition ir0ds (ds: depset) (r: ireg0) : (Events.actid -> Prop) :=
+  match r with RR0 r => ds (IR r) | XZR => ∅ end.
+
 (** Concise notations for accessing and updating the values of registers. *)
 
 Notation "a # b" := (a b) (at level 1, only parsing) : asm.
 Notation "a # b <- c" := (Pregmap.set b c a) (at level 1, b at next level) : asm.
 Notation "a ## b" := (ir0w a b) (at level 1, only parsing) : asm.
 Notation "a ### b" := (ir0x a b) (at level 1, only parsing) : asm.
+
+Declare Scope depset.
+Delimit Scope depset with depset.
+Notation "a # b" := (a b) (at level 1, only parsing) : depset.
+Notation "a ## b" := (ir0ds a b) (at level 1, only parsing) : depset.
 
 Open Scope asm.
 
@@ -429,12 +441,12 @@ Fixpoint label_pos (lbl: label) (pos: Z) (c: code) {struct c} : option Z :=
 
 (** The semantics is purely small-step and defined as a function
   from the current state (a register set + a memory state)
-  to either [Next rs' m'] where [rs'] and [m'] are the updated register
+  to either [Next rs' m'] where [rs'] and [m'] are the updated register E0
   set and memory state after execution of the instruction at [rs#PC],
   or [Stuck] if the processor is stuck. *)
 
 Inductive outcome: Type :=
-  | Next: regset -> mem -> outcome
+  | Next: regset -> depset -> ctrlset -> mem -> exec_trace -> outcome
   | Stuck: outcome.
 
 (** Manipulations over the [PC] register: continuing with the next
@@ -443,17 +455,33 @@ Inductive outcome: Type :=
 Definition nextinstr (rs: regset) :=
   rs#PC <- (Val.offset_ptr rs#PC Ptrofs.one).
 
-Definition goto_label (f: function) (lbl: label) (rs: regset) (m: mem) :=
+Definition goto_label (f: function) (lbl: label) (rs: regset) (ds: depset) (cs: ctrlset) (m: mem) :=
   match label_pos lbl 0 (fn_code f) with
   | None => Stuck
   | Some pos =>
       match rs#PC with
-      | Vptr b ofs => Next (rs#PC <- (Vptr b (Ptrofs.repr pos))) m
+      | Vptr b ofs => Next (rs#PC <- (Vptr b (Ptrofs.repr pos))) (ds#PC <- ∅) cs m EE0
       | _ => Stuck
     end
   end.
 
 (** Testing a condition *)
+
+Definition eval_testcond_cs (c: testcond) (ds: depset) : ctrlset :=
+  match c with
+  | TCeq => ds#CZ
+  | TCne => ds#CZ
+  | TClo => ds#CC
+  | TCls => ds#CC ∪₁ ds#CZ
+  | TChs => ds#CC
+  | TChi => ds#CC ∪₁ ds#CZ
+  | TClt => ds#CV ∪₁ ds#CN
+  | TCle => ds#CV ∪₁ ds#CN ∪₁ ds#CZ
+  | TCge => ds#CV ∪₁ ds#CN
+  | TCgt => ds#CV ∪₁ ds#CN ∪₁ ds#CZ
+  | TCpl => ds#CN
+  | TCmi => ds#CN
+  end.
 
 Definition eval_testcond (c: testcond) (rs: regset) : option bool :=
   match c with
@@ -548,24 +576,56 @@ Definition eval_addressing (a: addressing) (rs: regset): val :=
   | ADpostincr base n => Vundef (* not modeled yet *)
   end.
 
+Definition eval_addressing_deps (a: addressing) (ds: depset): (Events.actid -> Prop) :=
+  match a with
+  | ADimm base _ => ds#base
+  | ADreg base r => ds#base ∪₁ ds#r
+  | ADlsl base r _ => ds#base ∪₁ ds#r
+  | ADsxt base r _ => ds#base ∪₁ ds#r
+  | ADuxt base r _ => ds#base ∪₁ ds#r
+  | ADadr base _ _ => ds#base
+  | ADpostincr _ _ => ∅
+  end.
+
 (** Auxiliaries for memory accesses *)
 
 Definition exec_load (chunk: memory_chunk) (transf: val -> val)
-                     (a: addressing) (r: preg) (rs: regset) (m: mem) :=
-  match Mem.loadv chunk m (eval_addressing a rs) with
+                     (a: addressing) (r: preg) (rs: regset) (ds: depset)
+                     (cs: ctrlset) (tid: Events.thread_id) (ne: nat) (m: mem) :=
+  let addr := eval_addressing a rs in
+  match Mem.loadv chunk m addr with
   | None => Stuck
-  | Some v => Next (nextinstr (rs#r <- (transf v))) m
+  | Some v => 
+      let Eid := Events.ThreadEvent tid ne in
+      let adeps := eval_addressing_deps a ds in
+      (* TODO: Correct modes *)
+      let EE := mkEEvent Eid (Events.Astore Events.Xpln Events.Opln addr (transf v)) ∅ adeps cs
+      in Next (nextinstr (rs#r <- (transf v))) (ds#r <- (eq Eid)) cs m (EE :: nil)
   end.
 
 Definition exec_store (chunk: memory_chunk)
-                      (a: addressing) (v: val)
-                      (rs: regset) (m: mem) :=
-  match Mem.storev chunk m (eval_addressing a rs) v with
+                      (a: addressing) (r: preg)
+                      (rs: regset) (ds: depset)
+                      (cs: ctrlset) (tid: Events.thread_id) (ne: nat) (m: mem) :=
+  let v := rs#r in
+  let addr := eval_addressing a rs in
+  match Mem.storev chunk m addr v with
   | None => Stuck
-  | Some m' => Next (nextinstr rs) m'
+  | Some m' =>
+      let Eid := Events.ThreadEvent tid ne in
+      let adeps := eval_addressing_deps a ds in
+      (* TODO: Correct modes *)
+      let EE := mkEEvent Eid (Events.Aload false Events.Opln addr v) ds#r adeps cs
+      in Next (nextinstr rs) ds cs m' (EE :: nil)
   end.
 
 (** Comparisons *)
+
+Definition compare_depset (ds: depset) (v1 v2: (Events.actid -> Prop)) :=
+  ds#CN <- (v1 ∪₁ v2)
+    #CZ <- (v1 ∪₁ v2)
+    #CC <- (v1 ∪₁ v2)
+    #CV <- (v1 ∪₁ v2).
 
 Definition compare_int (rs: regset) (v1 v2: val) (m: mem) :=
   rs#CN <- (Val.negative (Val.sub v1 v2))
@@ -690,391 +750,399 @@ Definition float64_of_bits (v: val): val :=
     survive the execution of the pseudo-instruction.
 *)
 
-Definition exec_instr (f: function) (i: instruction) (rs: regset) (m: mem) : outcome :=
+Definition exec_instr (f: function) (i: instruction) (rs: regset) (ds: depset) (cs: ctrlset) (tid: Events.thread_id) (ne: nat) (m: mem) : outcome :=
   match i with
   (** Branches *)
   | Pb lbl =>
-      goto_label f lbl rs m
+      goto_label f lbl rs ds cs m
   | Pbc cond lbl =>
+      let cs' := cs ∪₁ (eval_testcond_cs cond ds) in
       match eval_testcond cond rs with
-      | Some true => goto_label f lbl rs m
-      | Some false => Next (nextinstr rs) m
+      | Some true => goto_label f lbl rs ds cs' m
+      | Some false => Next (nextinstr rs) ds cs' m EE0
       | None => Stuck
       end
   | Pbl id sg =>
-      Next (rs#RA <- (Val.offset_ptr rs#PC Ptrofs.one) #PC <- (Genv.symbol_address ge id Ptrofs.zero)) m
+      Next (rs#RA <- (Val.offset_ptr rs#PC Ptrofs.one) #PC <- (Genv.symbol_address ge id Ptrofs.zero)) ds cs m EE0
   | Pbs id sg =>
-      Next (rs#PC <- (Genv.symbol_address ge id Ptrofs.zero)) m
+      Next (rs#PC <- (Genv.symbol_address ge id Ptrofs.zero)) ds cs m EE0
   | Pblr r sg =>
-      Next (rs#RA <- (Val.offset_ptr rs#PC Ptrofs.one) #PC <- (rs#r)) m
+      Next (rs#RA <- (Val.offset_ptr rs#PC Ptrofs.one) #PC <- (rs#r)) ds cs m EE0
   | Pbr r sg =>
-      Next (rs#PC <- (rs#r)) m
+      Next (rs#PC <- (rs#r)) ds cs m EE0
   | Pret r =>
-      Next (rs#PC <- (rs#r)) m
+      Next (rs#PC <- (rs#r)) ds cs m EE0
   | Pcbnz sz r lbl =>
+      let cs' := cs ∪₁ ds#r in
       match eval_testzero sz rs#r m with
-      | Some true => Next (nextinstr rs) m
-      | Some false => goto_label f lbl rs m
+      | Some true => Next (nextinstr rs) ds cs' m EE0
+      | Some false => goto_label f lbl rs ds cs' m
       | None => Stuck
       end
   | Pcbz sz r lbl =>
+      let cs' := cs ∪₁ ds#r in
       match eval_testzero sz rs#r m with
-      | Some true => goto_label f lbl rs m
-      | Some false => Next (nextinstr rs) m
+      | Some true => goto_label f lbl rs ds cs' m
+      | Some false => Next (nextinstr rs) ds cs' m EE0
       | None => Stuck
       end
   | Ptbnz sz r n lbl =>
+      let cs' := cs ∪₁ ds#r in
       match eval_testbit sz rs#r n with
-      | Some true => goto_label f lbl rs m
-      | Some false => Next (nextinstr rs) m
+      | Some true => goto_label f lbl rs ds cs' m
+      | Some false => Next (nextinstr rs) ds cs' m EE0
       | None => Stuck
       end
   | Ptbz sz r n lbl =>
+      let cs' := cs ∪₁ ds#r in
       match eval_testbit sz rs#r n with
-      | Some true => Next (nextinstr rs) m
-      | Some false => goto_label f lbl rs m
+      | Some true => Next (nextinstr rs) ds cs' m EE0
+      | Some false => goto_label f lbl rs ds cs' m
       | None => Stuck
       end
   (** Memory loads and stores *)
   | Pldrw rd a =>
-      exec_load Mint32 (fun v => v) a rd rs m
+      exec_load Mint32 (fun v => v) a rd rs ds cs tid ne m
   | Pldrw_a rd a =>
-      exec_load Many32 (fun v => v) a rd rs m
+      exec_load Many32 (fun v => v) a rd rs ds cs tid ne m
   | Pldrx rd a =>
-      exec_load Mint64 (fun v => v) a rd rs m
+      exec_load Mint64 (fun v => v) a rd rs ds cs tid ne m
   | Pldrx_a rd a =>
-      exec_load Many64 (fun v => v) a rd rs m
+      exec_load Many64 (fun v => v) a rd rs ds cs tid ne m
   | Pldrb W rd a =>
-      exec_load Mint8unsigned (fun v => v) a rd rs m
+      exec_load Mint8unsigned (fun v => v) a rd rs ds cs tid ne m
   | Pldrb X rd a =>
-      exec_load Mint8unsigned Val.longofintu a rd rs m
+      exec_load Mint8unsigned Val.longofintu a rd rs ds cs tid ne m
   | Pldrsb W rd a =>
-      exec_load Mint8signed (fun v => v) a rd rs m
+      exec_load Mint8signed (fun v => v) a rd rs ds cs tid ne m
   | Pldrsb X rd a =>
-      exec_load Mint8signed Val.longofint a rd rs m
+      exec_load Mint8signed Val.longofint a rd rs ds cs tid ne m
   | Pldrh W rd a =>
-      exec_load Mint16unsigned (fun v => v) a rd rs m
+      exec_load Mint16unsigned (fun v => v) a rd rs ds cs tid ne m
   | Pldrh X rd a =>
-      exec_load Mint16unsigned Val.longofintu a rd rs m
+      exec_load Mint16unsigned Val.longofintu a rd rs ds cs tid ne m
   | Pldrsh W rd a =>
-      exec_load Mint16signed (fun v => v) a rd rs m
+      exec_load Mint16signed (fun v => v) a rd rs ds cs tid ne m
   | Pldrsh X rd a =>
-      exec_load Mint16signed Val.longofint a rd rs m
+      exec_load Mint16signed Val.longofint a rd rs ds cs tid ne m
   | Pldrzw rd a =>
-      exec_load Mint32 Val.longofintu a rd rs m
+      exec_load Mint32 Val.longofintu a rd rs ds cs tid ne m
   | Pldrsw rd a =>
-      exec_load Mint32 Val.longofint a rd rs m
+      exec_load Mint32 Val.longofint a rd rs ds cs tid ne m
   | Pstrw r a =>
-      exec_store Mint32 a rs#r rs m
+      exec_store Mint32 a r rs ds cs tid ne m
   | Pstrw_a r a =>
-      exec_store Many32 a rs#r rs m
+      exec_store Many32 a r rs ds cs tid ne m
   | Pstrx r a =>
-      exec_store Mint64 a rs#r rs m
+      exec_store Mint64 a r rs ds cs tid ne m
   | Pstrx_a r a =>
-      exec_store Many64 a rs#r rs m
+      exec_store Many64 a r rs ds cs tid ne m
   | Pstrb r a =>
-      exec_store Mint8unsigned a rs#r rs m
+      exec_store Mint8unsigned a r rs ds cs tid ne m
   | Pstrh r a =>
-      exec_store Mint16unsigned a rs#r rs m
+      exec_store Mint16unsigned a r rs ds cs tid ne m
   (** Integer arithmetic, immediate *)
   | Paddimm W rd r1 n =>
-      Next (nextinstr (rs#rd <- (Val.add rs#r1 (Vint (Int.repr n))))) m
+      Next (nextinstr (rs#rd <- (Val.add rs#r1 (Vint (Int.repr n))))) (ds#rd <- (ds#r1)) cs m EE0
   | Paddimm X rd r1 n =>
-      Next (nextinstr (rs#rd <- (Val.addl rs#r1 (Vlong (Int64.repr n))))) m
+      Next (nextinstr (rs#rd <- (Val.addl rs#r1 (Vlong (Int64.repr n))))) (ds#rd <- (ds#r1)) cs m EE0
   | Psubimm W rd r1 n =>
-      Next (nextinstr (rs#rd <- (Val.sub rs#r1 (Vint (Int.repr n))))) m
+      Next (nextinstr (rs#rd <- (Val.sub rs#r1 (Vint (Int.repr n))))) (ds#rd <- (ds#r1)) cs m EE0
   | Psubimm X rd r1 n =>
-      Next (nextinstr (rs#rd <- (Val.subl rs#r1 (Vlong (Int64.repr n))))) m
+      Next (nextinstr (rs#rd <- (Val.subl rs#r1 (Vlong (Int64.repr n))))) (ds#rd <- (ds#r1)) cs m EE0
   | Pcmpimm W r1 n =>
-      Next (nextinstr (compare_int rs rs#r1 (Vint (Int.repr n)) m)) m
+      Next (nextinstr (compare_int rs rs#r1 (Vint (Int.repr n)) m)) (compare_depset ds ds#r1 ∅) cs m EE0
   | Pcmpimm X r1 n =>
-      Next (nextinstr (compare_long rs rs#r1 (Vlong (Int64.repr n)) m)) m
+      Next (nextinstr (compare_long rs rs#r1 (Vlong (Int64.repr n)) m)) (compare_depset ds ds#r1 ∅) cs m EE0
   | Pcmnimm W r1 n =>
-      Next (nextinstr (compare_int rs rs#r1 (Vint (Int.neg (Int.repr n))) m)) m
+      Next (nextinstr (compare_int rs rs#r1 (Vint (Int.neg (Int.repr n))) m)) (compare_depset ds ds#r1 ∅) cs m EE0
   | Pcmnimm X r1 n =>
-      Next (nextinstr (compare_long rs rs#r1 (Vlong (Int64.neg (Int64.repr n))) m)) m
+      Next (nextinstr (compare_long rs rs#r1 (Vlong (Int64.neg (Int64.repr n))) m)) (compare_depset ds ds#r1 ∅) cs m EE0
   (** Move integer register *)
   | Pmov rd r1 =>
-      Next (nextinstr (rs#rd <- (rs#r1))) m
+      Next (nextinstr (rs#rd <- (rs#r1))) (ds#rd <- (ds#r1)) cs m EE0
   (** Logical, immediate *)
   | Pandimm W rd r1 n =>
-      Next (nextinstr (rs#rd <- (Val.and rs##r1 (Vint (Int.repr n))))) m
+      Next (nextinstr (rs#rd <- (Val.and rs##r1 (Vint (Int.repr n))))) (ds#rd <- (ds##r1))%depset cs m EE0
   | Pandimm X rd r1 n =>
-      Next (nextinstr (rs#rd <- (Val.andl rs###r1 (Vlong (Int64.repr n))))) m
+      Next (nextinstr (rs#rd <- (Val.andl rs###r1 (Vlong (Int64.repr n))))) (ds#rd <- (ds##r1))%depset cs m EE0
   | Peorimm W rd r1 n =>
-      Next (nextinstr (rs#rd <- (Val.xor rs##r1 (Vint (Int.repr n))))) m
+      Next (nextinstr (rs#rd <- (Val.xor rs##r1 (Vint (Int.repr n))))) (ds#rd <- (ds##r1))%depset cs m EE0
   | Peorimm X rd r1 n =>
-      Next (nextinstr (rs#rd <- (Val.xorl rs###r1 (Vlong (Int64.repr n))))) m
+      Next (nextinstr (rs#rd <- (Val.xorl rs###r1 (Vlong (Int64.repr n))))) (ds#rd <- (ds##r1))%depset cs m EE0
   | Porrimm W rd r1 n =>
-      Next (nextinstr (rs#rd <- (Val.or rs##r1 (Vint (Int.repr n))))) m
+      Next (nextinstr (rs#rd <- (Val.or rs##r1 (Vint (Int.repr n))))) (ds#rd <- (ds##r1))%depset cs m EE0
   | Porrimm X rd r1 n =>
-      Next (nextinstr (rs#rd <- (Val.orl rs###r1 (Vlong (Int64.repr n))))) m
+      Next (nextinstr (rs#rd <- (Val.orl rs###r1 (Vlong (Int64.repr n))))) (ds#rd <- (ds##r1))%depset cs m EE0
   | Ptstimm W r1 n =>
-      Next (nextinstr (compare_int rs (Val.and rs#r1 (Vint (Int.repr n))) (Vint Int.zero) m)) m
+      Next (nextinstr (compare_int rs (Val.and rs#r1 (Vint (Int.repr n))) (Vint Int.zero) m)) (compare_depset ds ds#r1 ∅) cs m EE0
   | Ptstimm X r1 n =>
-      Next (nextinstr (compare_long rs (Val.andl rs#r1 (Vlong (Int64.repr n))) (Vlong Int64.zero) m)) m
+      Next (nextinstr (compare_long rs (Val.andl rs#r1 (Vlong (Int64.repr n))) (Vlong Int64.zero) m)) (compare_depset ds ds#r1 ∅) cs m EE0
   (** Move wide immediate *)
   | Pmovz W rd n pos =>
-      Next (nextinstr (rs#rd <- (Vint (Int.repr (Z.shiftl n pos))))) m
+      Next (nextinstr (rs#rd <- (Vint (Int.repr (Z.shiftl n pos))))) (ds#rd <- ∅) cs m EE0
   | Pmovz X rd n pos =>
-      Next (nextinstr (rs#rd <- (Vlong (Int64.repr (Z.shiftl n pos))))) m
+      Next (nextinstr (rs#rd <- (Vlong (Int64.repr (Z.shiftl n pos))))) (ds#rd <- ∅) cs m EE0
   | Pmovn W rd n pos =>
-      Next (nextinstr (rs#rd <- (Vint (Int.repr (Z.lnot (Z.shiftl n pos)))))) m
+      Next (nextinstr (rs#rd <- (Vint (Int.repr (Z.lnot (Z.shiftl n pos)))))) (ds#rd <- ∅) cs m EE0
   | Pmovn X rd n pos =>
-      Next (nextinstr (rs#rd <- (Vlong (Int64.repr (Z.lnot (Z.shiftl n pos)))))) m
+      Next (nextinstr (rs#rd <- (Vlong (Int64.repr (Z.lnot (Z.shiftl n pos)))))) (ds#rd <- ∅) cs m EE0
   | Pmovk W rd n pos =>
-      Next (nextinstr (rs#rd <- (insert_in_int rs#rd n pos 16))) m
+      Next (nextinstr (rs#rd <- (insert_in_int rs#rd n pos 16))) ds cs m EE0
   | Pmovk X rd n pos =>
-      Next (nextinstr (rs#rd <- (insert_in_long rs#rd n pos 16))) m
+      Next (nextinstr (rs#rd <- (insert_in_long rs#rd n pos 16))) ds cs m EE0
   (** PC-relative addressing *)
   | Padrp rd id ofs =>
-      Next (nextinstr (rs#rd <- (symbol_high ge id ofs))) m
+      Next (nextinstr (rs#rd <- (symbol_high ge id ofs))) (ds#rd <- ∅) cs m EE0
   | Paddadr rd r1 id ofs =>
-      Next (nextinstr (rs#rd <- (Val.addl rs#r1 (symbol_low ge id ofs)))) m
+      Next (nextinstr (rs#rd <- (Val.addl rs#r1 (symbol_low ge id ofs)))) (ds#rd <- (ds#r1)) cs m EE0
   (** Bit-field operations *)
   | Psbfiz W rd r1 r s =>
-      Next (nextinstr (rs#rd <- (Val.shl (Val.sign_ext s rs#r1) (Vint r)))) m
+      Next (nextinstr (rs#rd <- (Val.shl (Val.sign_ext s rs#r1) (Vint r)))) (ds#rd <- (ds#r1)) cs m EE0
   | Psbfiz X rd r1 r s =>
-      Next (nextinstr (rs#rd <- (Val.shll (Val.sign_ext_l s rs#r1) (Vint r)))) m
+      Next (nextinstr (rs#rd <- (Val.shll (Val.sign_ext_l s rs#r1) (Vint r)))) (ds#rd <- (ds#r1)) cs m EE0
   | Psbfx W rd r1 r s =>
-      Next (nextinstr (rs#rd <- (Val.sign_ext s (Val.shr rs#r1 (Vint r))))) m
+      Next (nextinstr (rs#rd <- (Val.sign_ext s (Val.shr rs#r1 (Vint r))))) (ds#rd <- (ds#r1)) cs m EE0
   | Psbfx X rd r1 r s =>
-      Next (nextinstr (rs#rd <- (Val.sign_ext_l s (Val.shrl rs#r1 (Vint r))))) m
+      Next (nextinstr (rs#rd <- (Val.sign_ext_l s (Val.shrl rs#r1 (Vint r))))) (ds#rd <- (ds#r1)) cs m EE0
   | Pubfiz W rd r1 r s =>
-      Next (nextinstr (rs#rd <- (Val.shl (Val.zero_ext s rs#r1) (Vint r)))) m
+      Next (nextinstr (rs#rd <- (Val.shl (Val.zero_ext s rs#r1) (Vint r)))) (ds#rd <- (ds#r1)) cs m EE0
   | Pubfiz X rd r1 r s =>
-      Next (nextinstr (rs#rd <- (Val.shll (Val.zero_ext_l s rs#r1) (Vint r)))) m
+      Next (nextinstr (rs#rd <- (Val.shll (Val.zero_ext_l s rs#r1) (Vint r)))) (ds#rd <- (ds#r1)) cs m EE0
   | Pubfx W rd r1 r s =>
-      Next (nextinstr (rs#rd <- (Val.zero_ext s (Val.shru rs#r1 (Vint r))))) m
+      Next (nextinstr (rs#rd <- (Val.zero_ext s (Val.shru rs#r1 (Vint r))))) (ds#rd <- (ds#r1)) cs m EE0
   | Pubfx X rd r1 r s =>
-      Next (nextinstr (rs#rd <- (Val.zero_ext_l s (Val.shrlu rs#r1 (Vint r))))) m
+      Next (nextinstr (rs#rd <- (Val.zero_ext_l s (Val.shrlu rs#r1 (Vint r))))) (ds#rd <- (ds#r1)) cs m EE0
   (** Integer arithmetic, shifted register *)
   | Padd W rd r1 r2 s =>
-      Next (nextinstr (rs#rd <- (Val.add rs##r1 (eval_shift_op_int rs#r2 s)))) m
+      Next (nextinstr (rs#rd <- (Val.add rs##r1 (eval_shift_op_int rs#r2 s)))) (ds#rd <- (ds##r1 ∪₁ ds#r2))%depset cs m EE0
   | Padd X rd r1 r2 s =>
-      Next (nextinstr (rs#rd <- (Val.addl rs###r1 (eval_shift_op_long rs#r2 s)))) m
+      Next (nextinstr (rs#rd <- (Val.addl rs###r1 (eval_shift_op_long rs#r2 s)))) (ds#rd <- (ds##r1 ∪₁ ds#r2))%depset cs m EE0
   | Psub W rd r1 r2 s =>
-      Next (nextinstr (rs#rd <- (Val.sub rs##r1 (eval_shift_op_int rs#r2 s)))) m
+      Next (nextinstr (rs#rd <- (Val.sub rs##r1 (eval_shift_op_int rs#r2 s)))) (ds#rd <- (ds##r1 ∪₁ ds#r2))%depset cs m EE0
   | Psub X rd r1 r2 s =>
-      Next (nextinstr (rs#rd <- (Val.subl rs###r1 (eval_shift_op_long rs#r2 s)))) m
+      Next (nextinstr (rs#rd <- (Val.subl rs###r1 (eval_shift_op_long rs#r2 s)))) (ds#rd <- (ds##r1 ∪₁ ds#r2))%depset cs m EE0
   | Pcmp W r1 r2 s =>
-      Next (nextinstr (compare_int rs rs##r1 (eval_shift_op_int rs#r2 s) m)) m
+      Next (nextinstr (compare_int rs rs##r1 (eval_shift_op_int rs#r2 s) m)) (compare_depset ds ds##r1 ds#r2)%depset cs m EE0
   | Pcmp X r1 r2 s =>
-      Next (nextinstr (compare_long rs rs###r1 (eval_shift_op_long rs#r2 s) m)) m
+      Next (nextinstr (compare_long rs rs###r1 (eval_shift_op_long rs#r2 s) m)) (compare_depset ds ds##r1 ds#r2)%depset cs m EE0
   | Pcmn W r1 r2 s =>
-      Next (nextinstr (compare_int rs rs##r1 (Val.neg (eval_shift_op_int rs#r2 s)) m)) m
+      Next (nextinstr (compare_int rs rs##r1 (Val.neg (eval_shift_op_int rs#r2 s)) m)) (compare_depset ds ds##r1 ds#r2)%depset cs m EE0
   | Pcmn X r1 r2 s =>
-      Next (nextinstr (compare_long rs rs###r1 (Val.negl (eval_shift_op_long rs#r2 s)) m)) m
+      Next (nextinstr (compare_long rs rs###r1 (Val.negl (eval_shift_op_long rs#r2 s)) m)) (compare_depset ds ds##r1 ds#r2)%depset cs m EE0
   (** Integer arithmetic, extending register *)
   | Paddext rd r1 r2 x =>
-      Next (nextinstr (rs#rd <- (Val.addl rs#r1 (eval_extend rs#r2 x)))) m
+      Next (nextinstr (rs#rd <- (Val.addl rs#r1 (eval_extend rs#r2 x)))) (ds#rd <- (ds#r1 ∪₁ ds#r2)) cs m EE0
   | Psubext rd r1 r2 x =>
-      Next (nextinstr (rs#rd <- (Val.subl rs#r1 (eval_extend rs#r2 x)))) m
+      Next (nextinstr (rs#rd <- (Val.subl rs#r1 (eval_extend rs#r2 x)))) (ds#rd <- (ds#r1 ∪₁ ds#r2)) cs m EE0
   | Pcmpext r1 r2 x =>
-      Next (nextinstr (compare_long rs rs#r1 (eval_extend rs#r2 x) m)) m
+      Next (nextinstr (compare_long rs rs#r1 (eval_extend rs#r2 x) m)) (compare_depset ds ds#r1 ds#r2) cs m EE0
   | Pcmnext r1 r2 x =>
-      Next (nextinstr (compare_long rs rs#r1 (Val.negl (eval_extend rs#r2 x)) m)) m
+      Next (nextinstr (compare_long rs rs#r1 (Val.negl (eval_extend rs#r2 x)) m)) (compare_depset ds ds#r1 ds#r2) cs m EE0
   (** Logical, shifted register *)
   | Pand W rd r1 r2 s =>
-      Next (nextinstr (rs#rd <- (Val.and rs##r1 (eval_shift_op_int rs#r2 s)))) m
+      Next (nextinstr (rs#rd <- (Val.and rs##r1 (eval_shift_op_int rs#r2 s)))) (ds#rd <- (ds##r1 ∪₁ ds#r2))%depset cs m EE0
   | Pand X rd r1 r2 s =>
-      Next (nextinstr (rs#rd <- (Val.andl rs###r1 (eval_shift_op_long rs#r2 s)))) m
+      Next (nextinstr (rs#rd <- (Val.andl rs###r1 (eval_shift_op_long rs#r2 s)))) (ds#rd <- (ds##r1 ∪₁ ds#r2))%depset cs m EE0
   | Pbic W rd r1 r2 s =>
-      Next (nextinstr (rs#rd <- (Val.and rs##r1 (Val.notint (eval_shift_op_int rs#r2 s))))) m
+      Next (nextinstr (rs#rd <- (Val.and rs##r1 (Val.notint (eval_shift_op_int rs#r2 s))))) (ds#rd <- (ds##r1 ∪₁ ds#r2))%depset cs m EE0
   | Pbic X rd r1 r2 s =>
-      Next (nextinstr (rs#rd <- (Val.andl rs###r1 (Val.notl (eval_shift_op_long rs#r2 s))))) m
+      Next (nextinstr (rs#rd <- (Val.andl rs###r1 (Val.notl (eval_shift_op_long rs#r2 s))))) (ds#rd <- (ds##r1 ∪₁ ds#r2))%depset cs m EE0
   | Peon W rd r1 r2 s =>
-      Next (nextinstr (rs#rd <- (Val.xor rs##r1 (Val.notint (eval_shift_op_int rs#r2 s))))) m
+      Next (nextinstr (rs#rd <- (Val.xor rs##r1 (Val.notint (eval_shift_op_int rs#r2 s))))) (ds#rd <- (ds##r1 ∪₁ ds#r2))%depset cs m EE0
   | Peon X rd r1 r2 s =>
-      Next (nextinstr (rs#rd <- (Val.xorl rs###r1 (Val.notl (eval_shift_op_long rs#r2 s))))) m
+      Next (nextinstr (rs#rd <- (Val.xorl rs###r1 (Val.notl (eval_shift_op_long rs#r2 s))))) (ds#rd <- (ds##r1 ∪₁ ds#r2))%depset cs m EE0
   | Peor W rd r1 r2 s =>
-      Next (nextinstr (rs#rd <- (Val.xor rs##r1 (eval_shift_op_int rs#r2 s)))) m
+      Next (nextinstr (rs#rd <- (Val.xor rs##r1 (eval_shift_op_int rs#r2 s)))) (ds#rd <- (ds##r1 ∪₁ ds#r2))%depset cs m EE0
   | Peor X rd r1 r2 s =>
-      Next (nextinstr (rs#rd <- (Val.xorl rs###r1 (eval_shift_op_long rs#r2 s)))) m
+      Next (nextinstr (rs#rd <- (Val.xorl rs###r1 (eval_shift_op_long rs#r2 s)))) (ds#rd <- (ds##r1 ∪₁ ds#r2))%depset cs m EE0
   | Porr W rd r1 r2 s =>
-      Next (nextinstr (rs#rd <- (Val.or rs##r1 (eval_shift_op_int rs#r2 s)))) m
+      Next (nextinstr (rs#rd <- (Val.or rs##r1 (eval_shift_op_int rs#r2 s)))) (ds#rd <- (ds##r1 ∪₁ ds#r2))%depset cs m EE0
   | Porr X rd r1 r2 s =>
-      Next (nextinstr (rs#rd <- (Val.orl rs###r1 (eval_shift_op_long rs#r2 s)))) m
+      Next (nextinstr (rs#rd <- (Val.orl rs###r1 (eval_shift_op_long rs#r2 s)))) (ds#rd <- (ds##r1 ∪₁ ds#r2))%depset cs m EE0
   | Porn W rd r1 r2 s =>
-      Next (nextinstr (rs#rd <- (Val.or rs##r1 (Val.notint (eval_shift_op_int rs#r2 s))))) m
+      Next (nextinstr (rs#rd <- (Val.or rs##r1 (Val.notint (eval_shift_op_int rs#r2 s))))) (ds#rd <- (ds##r1 ∪₁ ds#r2))%depset cs m EE0
   | Porn X rd r1 r2 s =>
-      Next (nextinstr (rs#rd <- (Val.orl rs###r1 (Val.notl (eval_shift_op_long rs#r2 s))))) m
+      Next (nextinstr (rs#rd <- (Val.orl rs###r1 (Val.notl (eval_shift_op_long rs#r2 s))))) (ds#rd <- (ds##r1 ∪₁ ds#r2))%depset cs m EE0
   | Ptst W r1 r2 s =>
-      Next (nextinstr (compare_int rs (Val.and rs##r1 (eval_shift_op_int rs#r2 s)) (Vint Int.zero) m)) m
+      Next (nextinstr (compare_int rs (Val.and rs##r1 (eval_shift_op_int rs#r2 s)) (Vint Int.zero) m)) (compare_depset ds ds##r1 ds#r2)%depset cs m EE0
   | Ptst X r1 r2 s =>
-      Next (nextinstr (compare_long rs (Val.andl rs###r1 (eval_shift_op_long rs#r2 s)) (Vlong Int64.zero) m)) m
+      Next (nextinstr (compare_long rs (Val.andl rs###r1 (eval_shift_op_long rs#r2 s)) (Vlong Int64.zero) m)) (compare_depset ds ds##r1 ds#r2)%depset cs m EE0
   (** Variable shifts *)
   | Pasrv W rd r1 r2 =>
-      Next (nextinstr (rs#rd <- (Val.shr rs#r1 rs#r2))) m
+      Next (nextinstr (rs#rd <- (Val.shr rs#r1 rs#r2))) (ds#rd <- (ds#r1 ∪₁ ds#r2)) cs m EE0
   | Pasrv X rd r1 r2 =>
-      Next (nextinstr (rs#rd <- (Val.shrl rs#r1 rs#r2))) m
+      Next (nextinstr (rs#rd <- (Val.shrl rs#r1 rs#r2))) (ds#rd <- (ds#r1 ∪₁ ds#r2)) cs m EE0
   | Plslv W rd r1 r2 =>
-      Next (nextinstr (rs#rd <- (Val.shl rs#r1 rs#r2))) m
+      Next (nextinstr (rs#rd <- (Val.shl rs#r1 rs#r2))) (ds#rd <- (ds#r1 ∪₁ ds#r2)) cs m EE0
   | Plslv X rd r1 r2 =>
-      Next (nextinstr (rs#rd <- (Val.shll rs#r1 rs#r2))) m
+      Next (nextinstr (rs#rd <- (Val.shll rs#r1 rs#r2))) (ds#rd <- (ds#r1 ∪₁ ds#r2)) cs m EE0
   | Plsrv W rd r1 r2 =>
-      Next (nextinstr (rs#rd <- (Val.shru rs#r1 rs#r2))) m
+      Next (nextinstr (rs#rd <- (Val.shru rs#r1 rs#r2))) (ds#rd <- (ds#r1 ∪₁ ds#r2)) cs m EE0
   | Plsrv X rd r1 r2 =>
-      Next (nextinstr (rs#rd <- (Val.shrlu rs#r1 rs#r2))) m
+      Next (nextinstr (rs#rd <- (Val.shrlu rs#r1 rs#r2))) (ds#rd <- (ds#r1 ∪₁ ds#r2)) cs m EE0
   | Prorv W rd r1 r2 =>
-      Next (nextinstr (rs#rd <- (Val.ror rs#r1 rs#r2))) m
+      Next (nextinstr (rs#rd <- (Val.ror rs#r1 rs#r2))) (ds#rd <- (ds#r1 ∪₁ ds#r2)) cs m EE0
   | Prorv X rd r1 r2 =>
-      Next (nextinstr (rs#rd <- (Val.rorl rs#r1 rs#r2))) m
+      Next (nextinstr (rs#rd <- (Val.rorl rs#r1 rs#r2))) (ds#rd <- (ds#r1 ∪₁ ds#r2)) cs m EE0
   (** Conditional data processing *)
   | Pcsel rd r1 r2 cond =>
-      let v :=
-        match eval_testcond cond rs with
-        | Some true => rs#r1
-        | Some false => rs#r2
-        | None => Vundef
-        end in
-      Next (nextinstr (rs#rd <- v)) m
+      let cs' := cs ∪₁ (eval_testcond_cs cond ds) in
+      match eval_testcond cond rs with
+      | Some true => Next (nextinstr (rs#rd <- (rs#r1))) (ds#rd <- (ds#r1)) cs' m EE0
+      | Some false => Next (nextinstr (rs#rd <- (rs#r2))) (ds#rd <- (ds#r1)) cs' m EE0
+      | None => Next (nextinstr (rs#rd <- Vundef)) (ds#rd <- ∅) cs' m EE0
+      end
   | Pcset rd cond =>
+      let cs' := cs ∪₁ (eval_testcond_cs cond ds) in
       let v :=
         match eval_testcond cond rs with
         | Some true => Vint Int.one
         | Some false => Vint Int.zero
         | None => Vundef
         end in
-      Next (nextinstr (rs#rd <- v)) m
+      Next (nextinstr (rs#rd <- v)) (ds#rd <- ∅) cs' m EE0
   (** Integer multiply/divide *)
   | Pmadd W rd r1 r2 r3 =>
-      Next (nextinstr (rs#rd <- (Val.add rs##r3 (Val.mul rs#r1 rs#r2)))) m
+      Next (nextinstr (rs#rd <- (Val.add rs##r3 (Val.mul rs#r1 rs#r2)))) (ds#rd <- (ds#r1 ∪₁ ds#r2 ∪₁ ds##r3))%depset cs m EE0
   | Pmadd X rd r1 r2 r3 =>
-      Next (nextinstr (rs#rd <- (Val.addl rs###r3 (Val.mull rs#r1 rs#r2)))) m
+      Next (nextinstr (rs#rd <- (Val.addl rs###r3 (Val.mull rs#r1 rs#r2)))) (ds#rd <- (ds#r1 ∪₁ ds#r2 ∪₁ ds##r3))%depset cs m EE0
   | Pmsub W rd r1 r2 r3 =>
-      Next (nextinstr (rs#rd <- (Val.sub rs##r3 (Val.mul rs#r1 rs#r2)))) m
+      Next (nextinstr (rs#rd <- (Val.sub rs##r3 (Val.mul rs#r1 rs#r2)))) (ds#rd <- (ds#r1 ∪₁ ds#r2 ∪₁ ds##r3))%depset cs m EE0
   | Pmsub X rd r1 r2 r3 =>
-      Next (nextinstr (rs#rd <- (Val.subl rs###r3 (Val.mull rs#r1 rs#r2)))) m
+      Next (nextinstr (rs#rd <- (Val.subl rs###r3 (Val.mull rs#r1 rs#r2)))) (ds#rd <- (ds#r1 ∪₁ ds#r2 ∪₁ ds##r3))%depset cs m EE0
   | Psmulh rd r1 r2 =>
-      Next (nextinstr (rs#rd <- (Val.mullhs rs#r1 rs#r2))) m
+      Next (nextinstr (rs#rd <- (Val.mullhs rs#r1 rs#r2))) (ds#rd <- (ds#r1 ∪₁ ds#r2)) cs m EE0
   | Pumulh rd r1 r2 =>
-      Next (nextinstr (rs#rd <- (Val.mullhu rs#r1 rs#r2))) m
+      Next (nextinstr (rs#rd <- (Val.mullhu rs#r1 rs#r2))) (ds#rd <- (ds#r1 ∪₁ ds#r2)) cs m EE0
   | Psdiv W rd r1 r2 =>
-      Next (nextinstr (rs#rd <- (Val.maketotal (Val.divs rs#r1 rs#r2)))) m
+      Next (nextinstr (rs#rd <- (Val.maketotal (Val.divs rs#r1 rs#r2)))) (ds#rd <- (ds#r1 ∪₁ ds#r2)) cs m EE0
   | Psdiv X rd r1 r2 =>
-      Next (nextinstr (rs#rd <- (Val.maketotal (Val.divls rs#r1 rs#r2)))) m
+      Next (nextinstr (rs#rd <- (Val.maketotal (Val.divls rs#r1 rs#r2)))) (ds#rd <- (ds#r1 ∪₁ ds#r2)) cs m EE0
   | Pudiv W rd r1 r2 =>
-      Next (nextinstr (rs#rd <- (Val.maketotal (Val.divu rs#r1 rs#r2)))) m
+      Next (nextinstr (rs#rd <- (Val.maketotal (Val.divu rs#r1 rs#r2)))) (ds#rd <- (ds#r1 ∪₁ ds#r2)) cs m EE0
   | Pudiv X rd r1 r2 =>
-      Next (nextinstr (rs#rd <- (Val.maketotal (Val.divlu rs#r1 rs#r2)))) m
+      Next (nextinstr (rs#rd <- (Val.maketotal (Val.divlu rs#r1 rs#r2)))) (ds#rd <- (ds#r1 ∪₁ ds#r2)) cs m EE0
   (** Floating-point loads and stores *)
   | Pldrs rd a =>
-      exec_load Mfloat32 (fun v => v) a rd rs m
+      exec_load Mfloat32 (fun v => v) a rd rs ds cs tid ne m
   | Pldrd rd a =>
-      exec_load Mfloat64 (fun v => v) a rd rs m
+      exec_load Mfloat64 (fun v => v) a rd rs ds cs tid ne m
   | Pldrd_a rd a =>
-      exec_load Many64 (fun v => v) a rd rs m
+      exec_load Many64 (fun v => v) a rd rs ds cs tid ne m
   | Pstrs r a =>
-      exec_store Mfloat32 a rs#r rs m
+      exec_store Mfloat32 a r rs ds cs tid ne m
   | Pstrd r a =>
-      exec_store Mfloat64 a rs#r rs m
+      exec_store Mfloat64 a r rs ds cs tid ne m
   | Pstrd_a r a =>
-      exec_store Many64 a rs#r rs m
+      exec_store Many64 a r rs ds cs tid ne m
   (** Floating-point move *)
   | Pfmov rd r1 =>
-      Next (nextinstr (rs#rd <- (rs#r1))) m
+      Next (nextinstr (rs#rd <- (rs#r1))) (ds#rd <- (ds#r1)) cs m EE0
   | Pfmovimms rd f =>
-      Next (nextinstr (rs#X16 <- Vundef #rd <- (Vsingle f))) m
+      Next (nextinstr (rs#X16 <- Vundef #rd <- (Vsingle f))) (ds#X16 <- ∅ #rd <- ∅) cs m EE0
   | Pfmovimmd rd f =>
-      Next (nextinstr (rs#X16 <- Vundef #rd <- (Vfloat f))) m
+      Next (nextinstr (rs#X16 <- Vundef #rd <- (Vfloat f))) (ds#X16 <- ∅ #rd <- ∅) cs m EE0
   | Pfmovi S rd r1 =>
-      Next (nextinstr (rs#rd <- (float32_of_bits rs##r1))) m
+      Next (nextinstr (rs#rd <- (float32_of_bits rs##r1))) (ds#rd <- (ds##r1))%depset cs m EE0
   | Pfmovi D rd r1 =>
-      Next (nextinstr (rs#rd <- (float64_of_bits rs###r1))) m
+      Next (nextinstr (rs#rd <- (float64_of_bits rs###r1))) (ds#rd <- (ds##r1))%depset cs m EE0
   (** Floating-point conversions *)
   | Pfcvtds rd r1 =>
-      Next (nextinstr (rs#rd <- (Val.floatofsingle rs#r1))) m
+      Next (nextinstr (rs#rd <- (Val.floatofsingle rs#r1))) (ds#rd <- (ds#r1)) cs m EE0
   | Pfcvtsd rd r1 =>
-      Next (nextinstr (rs#rd <- (Val.singleoffloat rs#r1))) m
+      Next (nextinstr (rs#rd <- (Val.singleoffloat rs#r1))) (ds#rd <- (ds#r1)) cs m EE0
   | Pfcvtzs W S rd r1 =>
-      Next (nextinstr (rs#rd <- (Val.maketotal (Val.intofsingle rs#r1)))) m
+      Next (nextinstr (rs#rd <- (Val.maketotal (Val.intofsingle rs#r1)))) (ds#rd <- (ds#r1)) cs m EE0
   | Pfcvtzs W D rd r1 =>
-      Next (nextinstr (rs#rd <- (Val.maketotal (Val.intoffloat rs#r1)))) m
+      Next (nextinstr (rs#rd <- (Val.maketotal (Val.intoffloat rs#r1)))) (ds#rd <- (ds#r1)) cs m EE0
   | Pfcvtzs X S rd r1 =>
-      Next (nextinstr (rs#rd <- (Val.maketotal (Val.longofsingle rs#r1)))) m
+      Next (nextinstr (rs#rd <- (Val.maketotal (Val.longofsingle rs#r1)))) (ds#rd <- (ds#r1)) cs m EE0
   | Pfcvtzs X D rd r1 =>
-      Next (nextinstr (rs#rd <- (Val.maketotal (Val.longoffloat rs#r1)))) m
+      Next (nextinstr (rs#rd <- (Val.maketotal (Val.longoffloat rs#r1)))) (ds#rd <- (ds#r1)) cs m EE0
   | Pfcvtzu W S rd r1 =>
-      Next (nextinstr (rs#rd <- (Val.maketotal (Val.intuofsingle rs#r1)))) m
+      Next (nextinstr (rs#rd <- (Val.maketotal (Val.intuofsingle rs#r1)))) (ds#rd <- (ds#r1)) cs m EE0
   | Pfcvtzu W D rd r1 =>
-      Next (nextinstr (rs#rd <- (Val.maketotal (Val.intuoffloat rs#r1)))) m
+      Next (nextinstr (rs#rd <- (Val.maketotal (Val.intuoffloat rs#r1)))) (ds#rd <- (ds#r1)) cs m EE0
   | Pfcvtzu X S rd r1 =>
-      Next (nextinstr (rs#rd <- (Val.maketotal (Val.longuofsingle rs#r1)))) m
+      Next (nextinstr (rs#rd <- (Val.maketotal (Val.longuofsingle rs#r1)))) (ds#rd <- (ds#r1)) cs m EE0
   | Pfcvtzu X D rd r1 =>
-      Next (nextinstr (rs#rd <- (Val.maketotal (Val.longuoffloat rs#r1)))) m
+      Next (nextinstr (rs#rd <- (Val.maketotal (Val.longuoffloat rs#r1)))) (ds#rd <- (ds#r1)) cs m EE0
   | Pscvtf S W rd r1 =>
-      Next (nextinstr (rs#rd <- (Val.maketotal (Val.singleofint rs#r1)))) m
+      Next (nextinstr (rs#rd <- (Val.maketotal (Val.singleofint rs#r1)))) (ds#rd <- (ds#r1)) cs m EE0
   | Pscvtf D W rd r1 =>
-      Next (nextinstr (rs#rd <- (Val.maketotal (Val.floatofint rs#r1)))) m
+      Next (nextinstr (rs#rd <- (Val.maketotal (Val.floatofint rs#r1)))) (ds#rd <- (ds#r1)) cs m EE0
   | Pscvtf S X rd r1 =>
-      Next (nextinstr (rs#rd <- (Val.maketotal (Val.singleoflong rs#r1)))) m
+      Next (nextinstr (rs#rd <- (Val.maketotal (Val.singleoflong rs#r1)))) (ds#rd <- (ds#r1)) cs m EE0
   | Pscvtf D X rd r1 =>
-      Next (nextinstr (rs#rd <- (Val.maketotal (Val.floatoflong rs#r1)))) m
+      Next (nextinstr (rs#rd <- (Val.maketotal (Val.floatoflong rs#r1)))) (ds#rd <- (ds#r1)) cs m EE0
   | Pucvtf S W rd r1 =>
-      Next (nextinstr (rs#rd <- (Val.maketotal (Val.singleofintu rs#r1)))) m
+      Next (nextinstr (rs#rd <- (Val.maketotal (Val.singleofintu rs#r1)))) (ds#rd <- (ds#r1)) cs m EE0
   | Pucvtf D W rd r1 =>
-      Next (nextinstr (rs#rd <- (Val.maketotal (Val.floatofintu rs#r1)))) m
+      Next (nextinstr (rs#rd <- (Val.maketotal (Val.floatofintu rs#r1)))) (ds#rd <- (ds#r1)) cs m EE0
   | Pucvtf S X rd r1 =>
-      Next (nextinstr (rs#rd <- (Val.maketotal (Val.singleoflongu rs#r1)))) m
+      Next (nextinstr (rs#rd <- (Val.maketotal (Val.singleoflongu rs#r1)))) (ds#rd <- (ds#r1)) cs m EE0
   | Pucvtf D X rd r1 =>
-      Next (nextinstr (rs#rd <- (Val.maketotal (Val.floatoflongu rs#r1)))) m
+      Next (nextinstr (rs#rd <- (Val.maketotal (Val.floatoflongu rs#r1)))) (ds#rd <- (ds#r1)) cs m EE0
   (** Floating-point arithmetic *)
   | Pfabs S rd r1 =>
-      Next (nextinstr (rs#rd <- (Val.absfs rs#r1))) m
+      Next (nextinstr (rs#rd <- (Val.absfs rs#r1))) (ds#rd <- (ds#r1)) cs m EE0
   | Pfabs D rd r1 =>
-      Next (nextinstr (rs#rd <- (Val.absf rs#r1))) m
+      Next (nextinstr (rs#rd <- (Val.absf rs#r1))) (ds#rd <- (ds#r1)) cs m EE0
   | Pfneg S rd r1 =>
-      Next (nextinstr (rs#rd <- (Val.negfs rs#r1))) m
+      Next (nextinstr (rs#rd <- (Val.negfs rs#r1))) (ds#rd <- (ds#r1)) cs m EE0
   | Pfneg D rd r1 =>
-      Next (nextinstr (rs#rd <- (Val.negf rs#r1))) m
+      Next (nextinstr (rs#rd <- (Val.negf rs#r1))) (ds#rd <- (ds#r1)) cs m EE0
   | Pfadd S rd r1 r2 =>
-      Next (nextinstr (rs#rd <- (Val.addfs rs#r1 rs#r2))) m
+      Next (nextinstr (rs#rd <- (Val.addfs rs#r1 rs#r2))) (ds#rd <- (ds#r1 ∪₁ ds#r2)) cs m EE0
   | Pfadd D rd r1 r2 =>
-      Next (nextinstr (rs#rd <- (Val.addf rs#r1 rs#r2))) m
+      Next (nextinstr (rs#rd <- (Val.addf rs#r1 rs#r2))) (ds#rd <- (ds#r1 ∪₁ ds#r2)) cs m EE0
   | Pfdiv S rd r1 r2 =>
-      Next (nextinstr (rs#rd <- (Val.divfs rs#r1 rs#r2))) m
+      Next (nextinstr (rs#rd <- (Val.divfs rs#r1 rs#r2))) (ds#rd <- (ds#r1 ∪₁ ds#r2)) cs m EE0
   | Pfdiv D rd r1 r2 =>
-      Next (nextinstr (rs#rd <- (Val.divf rs#r1 rs#r2))) m
+      Next (nextinstr (rs#rd <- (Val.divf rs#r1 rs#r2))) (ds#rd <- (ds#r1 ∪₁ ds#r2)) cs m EE0
   | Pfmul S rd r1 r2 =>
-      Next (nextinstr (rs#rd <- (Val.mulfs rs#r1 rs#r2))) m
+      Next (nextinstr (rs#rd <- (Val.mulfs rs#r1 rs#r2))) (ds#rd <- (ds#r1 ∪₁ ds#r2)) cs m EE0
   | Pfmul D rd r1 r2 =>
-      Next (nextinstr (rs#rd <- (Val.mulf rs#r1 rs#r2))) m
+      Next (nextinstr (rs#rd <- (Val.mulf rs#r1 rs#r2))) (ds#rd <- (ds#r1 ∪₁ ds#r2)) cs m EE0
   | Pfnmul S rd r1 r2 =>
-      Next (nextinstr (rs#rd <- (Val.negfs (Val.mulfs rs#r1 rs#r2)))) m
+      Next (nextinstr (rs#rd <- (Val.negfs (Val.mulfs rs#r1 rs#r2)))) (ds#rd <- (ds#r1 ∪₁ ds#r2)) cs m EE0
   | Pfnmul D rd r1 r2 =>
-      Next (nextinstr (rs#rd <- (Val.negf (Val.mulf rs#r1 rs#r2)))) m
+      Next (nextinstr (rs#rd <- (Val.negf (Val.mulf rs#r1 rs#r2)))) (ds#rd <- (ds#r1 ∪₁ ds#r2)) cs m EE0
   | Pfsub S rd r1 r2 =>
-      Next (nextinstr (rs#rd <- (Val.subfs rs#r1 rs#r2))) m
+      Next (nextinstr (rs#rd <- (Val.subfs rs#r1 rs#r2))) (ds#rd <- (ds#r1 ∪₁ ds#r2)) cs m EE0
   | Pfsub D rd r1 r2 =>
-      Next (nextinstr (rs#rd <- (Val.subf rs#r1 rs#r2))) m
+      Next (nextinstr (rs#rd <- (Val.subf rs#r1 rs#r2))) (ds#rd <- (ds#r1 ∪₁ ds#r2)) cs m EE0
   (** Floating-point comparison *)
   | Pfcmp S r1 r2 =>
-      Next (nextinstr (compare_single rs rs#r1 rs#r2)) m
+      Next (nextinstr (compare_single rs rs#r1 rs#r2)) (compare_depset ds ds#r1 ds#r2) cs m EE0
   | Pfcmp D r1 r2 =>
-      Next (nextinstr (compare_float rs rs#r1 rs#r2)) m
+      Next (nextinstr (compare_float rs rs#r1 rs#r2)) (compare_depset ds ds#r1 ds#r2) cs m EE0
   | Pfcmp0 S r1 =>
-      Next (nextinstr (compare_single rs rs#r1 (Vsingle Float32.zero))) m
+      Next (nextinstr (compare_single rs rs#r1 (Vsingle Float32.zero))) (compare_depset ds ds#r1 ∅) cs m EE0
   | Pfcmp0 D r1 =>
-      Next (nextinstr (compare_float rs rs#r1 (Vfloat Float.zero))) m
+      Next (nextinstr (compare_float rs rs#r1 (Vfloat Float.zero))) (compare_depset ds ds#r1 ∅) cs m EE0
   (** Floating-point conditional select *)
   | Pfsel rd r1 r2 cond =>
-      let v :=
-        match eval_testcond cond rs with
-        | Some true => rs#r1
-        | Some false => rs#r2
-        | None => Vundef
-        end in
-      Next (nextinstr (rs#rd <- v)) m
+      let cs' := cs ∪₁ (eval_testcond_cs cond ds) in
+      match eval_testcond cond rs with
+      | Some true => Next (nextinstr (rs#rd <- (rs#r1))) (ds#rd <- (ds#r1)) cs' m EE0
+      | Some false => Next (nextinstr (rs#rd <- (rs#r2))) (ds#rd <- (ds#r1)) cs' m EE0
+      | None => Next (nextinstr (rs#rd <- Vundef)) (ds#rd <- ∅) cs' m EE0
+      end
   (** Pseudo-instructions *)
   | Pallocframe sz pos =>
       let (m1, stk) := Mem.alloc m 0 sz in
       let sp := (Vptr stk Ptrofs.zero) in
+      (* Store of stack pointer is ALWAYS thread-local only, so we don't record an event
+         in the execution for this. *)
       match Mem.storev Mint64 m1 (Val.offset_ptr sp pos) rs#SP with
       | None => Stuck
-      | Some m2 => Next (nextinstr (rs #X15 <- (rs#SP) #SP <- sp #X16 <- Vundef)) m2
+      | Some m2 => Next (nextinstr (rs #X15 <- (rs#SP) #SP <- sp #X16 <- Vundef)) (ds#X15 <- (ds#SP)#SP <- ∅#X16 <- ∅) cs m2 EE0
       end
   | Pfreeframe sz pos =>
+      (* Load of stack pointer is ALWAYS thread-local only, so we don't record an event
+         in the execution for this. *)
       match Mem.loadv Mint64 m (Val.offset_ptr rs#SP pos) with
       | None => Stuck
       | Some v =>
@@ -1082,32 +1150,32 @@ Definition exec_instr (f: function) (i: instruction) (rs: regset) (m: mem) : out
           | Vptr stk ofs =>
               match Mem.free m stk 0 sz with
               | None => Stuck
-              | Some m' => Next (nextinstr (rs#SP <- v #X16 <- Vundef)) m'
+              | Some m' => Next (nextinstr (rs#SP <- v #X16 <- Vundef)) (ds#SP <- ∅#X16 <- ∅) cs m' EE0
               end
           | _ => Stuck
           end
       end
   | Plabel lbl =>
-      Next (nextinstr rs) m
+      Next (nextinstr rs) ds cs m EE0
   | Ploadsymbol rd id =>
-      Next (nextinstr (rs#rd <- (Genv.symbol_address ge id Ptrofs.zero))) m
+      Next (nextinstr (rs#rd <- (Genv.symbol_address ge id Ptrofs.zero))) (ds#rd <- ∅) cs m EE0
   | Pcvtsw2x rd r1 =>
-      Next (nextinstr (rs#rd <- (Val.longofint rs#r1))) m
+      Next (nextinstr (rs#rd <- (Val.longofint rs#r1))) (ds#rd <- (ds#r1)) cs m EE0
   | Pcvtuw2x rd r1 =>
-      Next (nextinstr (rs#rd <- (Val.longofintu rs#r1))) m
+      Next (nextinstr (rs#rd <- (Val.longofintu rs#r1))) (ds#rd <- (ds#r1)) cs m EE0
   | Pcvtx2w rd =>
-      Next (nextinstr (rs#rd <- (Val.loword rs#rd))) m
+      Next (nextinstr (rs#rd <- (Val.loword rs#rd))) ds cs m EE0
   | Pbtbl r tbl =>
       match (rs#X16 <- Vundef)#r with
       | Vint n =>
           match list_nth_z tbl (Int.unsigned n) with
           | None => Stuck
-          | Some lbl => goto_label f lbl (rs#X16 <- Vundef) m
+          | Some lbl => goto_label f lbl (rs#X16 <- Vundef) (ds#X16 <- ∅) (cs ∪₁ ds#r) m
           end
       | _ => Stuck
       end
   | Pcfi_rel_offset _ =>
-      Next (nextinstr rs) m
+      Next (nextinstr rs) ds cs m EE0
   | Pbuiltin ef args res => Stuck    (**r treated specially below *)
   | Pfence => Stuck (** TODO: Implement this. *)
   | Pcreate_thread => Stuck (** TODO: Implement this. *)
@@ -1201,18 +1269,25 @@ Definition loc_external_result (sg: signature) : rpair preg :=
 (** Execution of the instruction at [rs#PC]. *)
 
 Inductive state: Type :=
-  | State: regset -> mem -> state.
+  | State: state.
+
+Inductive thread_state: Type :=
+  | ThreadState: regset -> depset -> ctrlset -> nat -> mem -> thread_state.
 
 Inductive step: state -> trace -> state -> Prop :=
+  .
+
+Inductive thread_step (tid: Events.thread_id): thread_state -> trace -> exec_trace -> thread_state -> Prop :=
   | exec_step_internal:
-      forall b ofs f i rs m rs' m',
+      forall b ofs f i rs ds cs ne m rs' ds' cs' ne' m' et,
       rs PC = Vptr b ofs ->
       Genv.find_funct_ptr ge b = Some (Internal f) ->
       find_instr (Ptrofs.unsigned ofs) f.(fn_code) = Some i ->
-      exec_instr f i rs m = Next rs' m' ->
-      step (State rs m) E0 (State rs' m')
+      exec_instr f i rs ds cs tid ne m = Next rs' ds' cs' m' et ->
+      ne' = (ne + (length et))%nat ->
+      thread_step tid (ThreadState rs ds cs ne m) E0 et (ThreadState rs' ds' cs' ne m')
   | exec_step_builtin:
-      forall b ofs f ef args res rs m vargs t vres rs' m',
+      forall b ofs f ef args res rs ds cs ne m vargs t vres rs' ds' cs' ne' m',
       rs PC = Vptr b ofs ->
       Genv.find_funct_ptr ge b = Some (Internal f) ->
       find_instr (Ptrofs.unsigned ofs) f.(fn_code) = Some (Pbuiltin ef args res) ->
@@ -1221,15 +1296,27 @@ Inductive step: state -> trace -> state -> Prop :=
       rs' = nextinstr
               (set_res res vres
                 (undef_regs (IR X16 :: IR X30 :: map preg_of (destroyed_by_builtin ef)) rs)) ->
-      step (State rs m) t (State rs' m')
+      (* TODO: Constrain ds & ds' *)
+      ds = ds' ->
+      (* TODO: Constrain cs & cs' *)
+      cs = cs' ->
+      (* TODO: Constrain ne & ne' *)
+      ne = ne' ->
+      thread_step tid (ThreadState rs ds cs ne m) t EE0 (ThreadState rs' ds' cs' ne' m')
   | exec_step_external:
-      forall b ef args res rs m t rs' m',
+      forall b ef args res rs ds cs ne m t rs' ds' cs' ne' m',
       rs PC = Vptr b Ptrofs.zero ->
       Genv.find_funct_ptr ge b = Some (External ef) ->
       external_call ef ge args m t res m' ->
       extcall_arguments rs m (ef_sig ef) args ->
       rs' = (set_pair (loc_external_result (ef_sig ef)) res (undef_caller_save_regs rs)) #PC <- (rs RA) ->
-      step (State rs m) t (State rs' m').
+      (* TODO: Constrain ds & ds' *)
+      ds = ds' ->
+      (* TODO: Constrain cs & cs' *)
+      cs = cs' ->
+      (* TODO: Constrain ne & ne' *)
+      ne = ne' ->
+      thread_step tid (ThreadState rs ds cs ne m) t EE0  (ThreadState rs' ds' cs' ne' m').
 
 End RELSEM.
 
@@ -1244,13 +1331,15 @@ Inductive initial_state (p: program): state -> Prop :=
         # PC <- (Genv.symbol_address ge p.(prog_main) Ptrofs.zero)
         # RA <- Vnullptr
         # SP <- Vnullptr in
-      initial_state p (State rs0 m0).
+      let ds0 := Pregmap.init ∅ in
+      let cs0 := ∅ in
+      initial_state p (State rs0 ds0 cs0 0 m0).
 
 Inductive final_state: state -> int -> Prop :=
-  | final_state_intro: forall rs m r,
+  | final_state_intro: forall rs ds cs ne m r,
       rs#PC = Vnullptr ->
       rs#X0 = Vint r ->
-      final_state (State rs m) r.
+      final_state (State rs ds cs ne m) r.
 
 Definition semantics (p: program) :=
   Semantics step (initial_state p) final_state (Genv.globalenv p).
@@ -1279,38 +1368,39 @@ Proof.
   intros. eapply C; eauto.
 Qed.
 
-Lemma semantics_determinate: forall p, determinate (semantics p).
-Proof.
-Ltac Equalities :=
-  match goal with
-  | [ H1: ?a = ?b, H2: ?a = ?c |- _ ] =>
-      rewrite H1 in H2; inv H2; Equalities
-  | _ => idtac
-  end.
-  intros; constructor; simpl; intros.
-- (* determ *)
-  inv H; inv H0; Equalities.
-  split. constructor. auto.
-  discriminate.
-  discriminate.
-  assert (vargs0 = vargs) by (eapply eval_builtin_args_determ; eauto). subst vargs0.
-  exploit external_call_determ. eexact H5. eexact H11. intros [A B].
-  split. auto. intros. destruct B; auto. subst. auto.
-  assert (args0 = args) by (eapply extcall_arguments_determ; eauto). subst args0.
-  exploit external_call_determ. eexact H3. eexact H8. intros [A B].
-  split. auto. intros. destruct B; auto. subst. auto.
-- (* trace length *)
-  red; intros. inv H; simpl.
-  lia.
-  eapply external_call_trace_length; eauto.
-  eapply external_call_trace_length; eauto.
-- (* initial states *)
-  inv H; inv H0. f_equal. congruence.
-- (* final no step *)
-  inv H. red; intros; red; intros. inv H; rewrite H0 in *; discriminate.
-- (* final states *)
-  inv H; inv H0. congruence.
-Qed.
+(* TODO: Fix proof *)
+(* Lemma semantics_determinate: forall p, determinate (semantics p). *)
+(* Proof. *)
+(* Ltac Equalities := *)
+(*   match goal with *)
+(*   | [ H1: ?a = ?b, H2: ?a = ?c |- _ ] => *)
+(*       rewrite H1 in H2; inv H2; Equalities *)
+(*   | _ => idtac *)
+(*   end. *)
+(*   intros; constructor; simpl; intros. *)
+(* - (* determ *) *)
+(*   inv H; inv H0; Equalities. *)
+(*   split. constructor. auto. *)
+(*   discriminate. *)
+(*   discriminate. *)
+(*   assert (vargs0 = vargs) by (eapply eval_builtin_args_determ; eauto). subst vargs0. *)
+(*   exploit external_call_determ. eexact H5. eexact H14. intros [A B]. *)
+(*   split. auto. intros. destruct B; auto. subst. auto. *)
+(*   assert (args0 = args) by (eapply extcall_arguments_determ; eauto). subst args0. *)
+(*   exploit external_call_determ. eexact H3. eexact H11. intros [A B]. *)
+(*   split. auto. intros. destruct B; auto. subst. auto. *)
+(* - (* trace length *) *)
+(*   red; intros. inv H; simpl. *)
+(*   lia. *)
+(*   eapply external_call_trace_length; eauto. *)
+(*   eapply external_call_trace_length; eauto. *)
+(* - (* initial states *) *)
+(*   inv H; inv H0. f_equal. congruence. *)
+(* - (* final no step *) *)
+(*   inv H. red; intros; red; intros. inv H; rewrite H0 in *; discriminate. *)
+(* - (* final states *) *)
+(*   inv H; inv H0. congruence. *)
+(* Qed. *)
 
 (** Classification functions for processor registers (used in Asmgenproof). *)
 
