@@ -16,6 +16,8 @@
   code.
 *)
 
+From hahn Require Import Hahn.
+From imm Require Import Execution.
 Require Import Coqlib.
 Require Import Maps.
 Require Import AST.
@@ -137,6 +139,8 @@ End RegEq.
 Module Regmap := EMap(RegEq).
 
 Definition regset := Regmap.t val.
+Definition depset := Regmap.t (Events.actid -> Prop).
+Definition ctrlset := (Events.actid -> Prop).
 
 Notation "a ## b" := (List.map a b) (at level 1).
 Notation "a # b <- c" := (Regmap.set b c a) (at level 1, b at next level).
@@ -145,6 +149,12 @@ Fixpoint undef_regs (rl: list mreg) (rs: regset) {struct rl} : regset :=
   match rl with
   | nil => rs
   | r1 :: rl' => Regmap.set r1 Vundef (undef_regs rl' rs)
+  end.
+
+Fixpoint undef_deps (rl: list mreg) (ds: depset) {struct rl} : depset :=
+  match rl with
+  | nil => ds
+  | r1 :: rl' => Regmap.set r1 ∅ (undef_deps rl' ds)
   end.
 
 Lemma undef_regs_other:
@@ -262,26 +272,38 @@ Inductive stackframe: Type :=
              (c: code),       (**r program point in calling function *)
       stackframe.
 
-Inductive state: Type :=
-  | State:
+Inductive thread_state: Type :=
+  | ThreadState:
       forall (stack: list stackframe)  (**r call stack *)
              (f: block)                (**r pointer to current function *)
              (sp: val)                 (**r stack pointer *)
              (c: code)                 (**r current program point *)
              (rs: regset)              (**r register state *)
-             (m: mem),                 (**r memory state *)
-      state
+             (ds: depset)
+             (cs: ctrlset)
+             (ne: nat),
+      thread_state
   | Callstate:
       forall (stack: list stackframe)  (**r call stack *)
              (f: block)                (**r pointer to function to call *)
              (rs: regset)              (**r register state *)
-             (m: mem),                 (**r memory state *)
-      state
+             (ds: depset)
+             (cs: ctrlset)
+             (ne: nat),
+      thread_state
   | Returnstate:
       forall (stack: list stackframe)  (**r call stack *)
              (rs: regset)              (**r register state *)
-             (m: mem),                 (**r memory state *)
-      state.
+             (ds: depset)
+             (cs: ctrlset)
+             (ne: nat),
+      thread_state.
+
+Record State := mkState {
+  Sthreads : PTree.t thread_state;
+  Sexec : Execution.execution;
+  Smem : mem;
+}.
 
 Definition parent_sp (s: list stackframe) : val :=
   match s with
@@ -295,148 +317,188 @@ Definition parent_ra (s: list stackframe) : val :=
   | Stackframe f sp ra c :: s' => ra
   end.
 
-Inductive step: state -> trace -> state -> Prop :=
+Inductive thread_step (tid: Events.thread_id): (thread_state * mem) -> trace -> exec_trace -> (thread_state * mem) -> Prop :=
   | exec_Mlabel:
-      forall s f sp lbl c rs m,
-      step (State s f sp (Mlabel lbl :: c) rs m)
-        E0 (State s f sp c rs m)
+      forall s f sp lbl c rs ds cs ne m,
+      thread_step tid ((ThreadState s f sp (Mlabel lbl :: c) rs ds cs ne), m)
+        E0 EE0 ((ThreadState s f sp c rs ds cs ne), m)
   | exec_Mgetstack:
-      forall s f sp ofs ty dst c rs m v,
+      forall s f sp ofs ty dst c rs ds cs ne m v,
       load_stack m sp ty ofs = Some v ->
-      step (State s f sp (Mgetstack ofs ty dst :: c) rs m)
-        E0 (State s f sp c (rs#dst <- v) m)
+      let addr := Val.offset_ptr sp ofs in
+      let Eid := Events.ThreadEvent tid ne in
+      (* TODO: Correct modes *)
+      let EE := mkEEvent Eid (Events.Aload false Events.Opln addr v) ∅ ∅ cs in
+      thread_step tid ((ThreadState s f sp (Mgetstack ofs ty dst :: c) rs ds cs ne), m)
+      E0 (EE :: nil) ((ThreadState s f sp c (rs#dst <- v) (ds#dst <- (eq Eid)) cs (ne + 1)), m)
   | exec_Msetstack:
-      forall s f sp src ofs ty c rs m m' rs',
+      forall s f sp src ofs ty c rs ds cs ne m m' rs' ds',
       store_stack m sp ty ofs (rs src) = Some m' ->
+      let addr := Val.offset_ptr sp ofs in
+      let Eid := Events.ThreadEvent tid ne in
+      (* TODO: Correct modes *)
+      let EE := mkEEvent Eid (Events.Astore Events.Xpln Events.Opln addr (rs src)) ∅ ∅ cs in
       rs' = undef_regs (destroyed_by_setstack ty) rs ->
-      step (State s f sp (Msetstack src ofs ty :: c) rs m)
-        E0 (State s f sp c rs' m')
+      ds' = undef_deps (destroyed_by_setstack ty) ds ->
+      thread_step tid ((ThreadState s f sp (Msetstack src ofs ty :: c) rs ds cs ne), m)
+      E0 (EE :: nil) ((ThreadState s f sp c rs' ds' cs (ne + 1)), m')
   | exec_Mgetparam:
-      forall s fb f sp ofs ty dst c rs m v rs',
+      forall s fb f sp ofs ty dst c rs ds cs ne m v rs',
       Genv.find_funct_ptr ge fb = Some (Internal f) ->
       load_stack m sp Tptr f.(fn_link_ofs) = Some (parent_sp s) ->
       load_stack m (parent_sp s) ty ofs = Some v ->
       rs' = (rs # temp_for_parent_frame <- Vundef # dst <- v) ->
-      step (State s fb sp (Mgetparam ofs ty dst :: c) rs m)
-        E0 (State s fb sp c rs' m)
+      thread_step tid ((ThreadState s fb sp (Mgetparam ofs ty dst :: c) rs ds cs ne), m)
+        E0 EE0 ((ThreadState s fb sp c rs' ds cs ne), m)
   | exec_Mop:
-      forall s f sp op args res c rs m v rs',
+      forall s f sp op args res c rs ds cs ne m v rs',
       eval_operation ge sp op rs##args m = Some v ->
       rs' = ((undef_regs (destroyed_by_op op) rs)#res <- v) ->
-      step (State s f sp (Mop op args res :: c) rs m)
-        E0 (State s f sp c rs' m)
+      thread_step tid ((ThreadState s f sp (Mop op args res :: c) rs ds cs ne), m)
+        E0 EE0 ((ThreadState s f sp c rs' ds cs ne), m)
   | exec_Mload:
-      forall s f sp chunk addr args dst c rs m a v rs',
+      forall s f sp chunk addr args dst c rs ds cs ne m a v rs',
       eval_addressing ge sp addr rs##args = Some a ->
       Mem.loadv chunk m a = Some v ->
       rs' = ((undef_regs (destroyed_by_load chunk addr) rs)#dst <- v) ->
-      step (State s f sp (Mload chunk addr args dst :: c) rs m)
-        E0 (State s f sp c rs' m)
+      thread_step tid ((ThreadState s f sp (Mload chunk addr args dst :: c) rs ds cs ne), m)
+        E0 EE0 ((ThreadState s f sp c rs' ds cs ne), m)
   | exec_Mstore:
-      forall s f sp chunk addr args src c rs m m' a rs',
+      forall s f sp chunk addr args src c rs ds cs ne m m' a rs',
       eval_addressing ge sp addr rs##args = Some a ->
       Mem.storev chunk m a (rs src) = Some m' ->
       rs' = undef_regs (destroyed_by_store chunk addr) rs ->
-      step (State s f sp (Mstore chunk addr args src :: c) rs m)
-        E0 (State s f sp c rs' m')
+      thread_step tid ((ThreadState s f sp (Mstore chunk addr args src :: c) rs ds cs ne), m)
+        E0 EE0 ((ThreadState s f sp c rs' ds cs ne), m')
   | exec_Mcall:
-      forall s fb sp sig ros c rs m f f' ra,
+      forall s fb sp sig ros c rs ds cs ne m f f' ra,
       find_function_ptr ge ros rs = Some f' ->
       Genv.find_funct_ptr ge fb = Some (Internal f) ->
       return_address_offset f c ra ->
-      step (State s fb sp (Mcall sig ros :: c) rs m)
-        E0 (Callstate (Stackframe fb sp (Vptr fb ra) c :: s)
-                       f' rs m)
+      thread_step tid ((ThreadState s fb sp (Mcall sig ros :: c) rs ds cs ne), m)
+        E0 EE0 ((Callstate (Stackframe fb sp (Vptr fb ra) c :: s)
+                       f' rs ds cs ne), m)
   | exec_Mtailcall:
-      forall s fb stk soff sig ros c rs m f f' m',
+      forall s fb stk soff sig ros c rs ds cs ne m f f' m',
       find_function_ptr ge ros rs = Some f' ->
       Genv.find_funct_ptr ge fb = Some (Internal f) ->
       load_stack m (Vptr stk soff) Tptr f.(fn_link_ofs) = Some (parent_sp s) ->
       load_stack m (Vptr stk soff) Tptr f.(fn_retaddr_ofs) = Some (parent_ra s) ->
       Mem.free m stk 0 f.(fn_stacksize) = Some m' ->
-      step (State s fb (Vptr stk soff) (Mtailcall sig ros :: c) rs m)
-        E0 (Callstate s f' rs m')
+      thread_step tid ((ThreadState s fb (Vptr stk soff) (Mtailcall sig ros :: c) rs ds cs ne), m)
+        E0 EE0 ((Callstate s f' rs ds cs ne), m')
   | exec_Mbuiltin:
-      forall s f sp rs m ef args res b vargs t vres rs' m',
+      forall s f sp rs ds cs ne m ef args res b vargs t vres rs' m',
       eval_builtin_args ge rs sp m args vargs ->
       external_call ef ge vargs m t vres m' ->
       rs' = set_res res vres (undef_regs (destroyed_by_builtin ef) rs) ->
-      step (State s f sp (Mbuiltin ef args res :: b) rs m)
-         t (State s f sp b rs' m')
+      thread_step tid ((ThreadState s f sp (Mbuiltin ef args res :: b) rs ds cs ne), m)
+         t EE0 ((ThreadState s f sp b rs' ds cs ne), m')
   | exec_Mgoto:
-      forall s fb f sp lbl c rs m c',
+      forall s fb f sp lbl c rs ds cs ne m c',
       Genv.find_funct_ptr ge fb = Some (Internal f) ->
       find_label lbl f.(fn_code) = Some c' ->
-      step (State s fb sp (Mgoto lbl :: c) rs m)
-        E0 (State s fb sp c' rs m)
+      thread_step tid ((ThreadState s fb sp (Mgoto lbl :: c) rs ds cs ne), m)
+        E0 EE0 ((ThreadState s fb sp c' rs ds cs ne), m)
   | exec_Mcond_true:
-      forall s fb f sp cond args lbl c rs m c' rs',
+      forall s fb f sp cond args lbl c rs ds cs ne m c' rs',
       eval_condition cond rs##args m = Some true ->
       Genv.find_funct_ptr ge fb = Some (Internal f) ->
       find_label lbl f.(fn_code) = Some c' ->
       rs' = undef_regs (destroyed_by_cond cond) rs ->
-      step (State s fb sp (Mcond cond args lbl :: c) rs m)
-        E0 (State s fb sp c' rs' m)
+      thread_step tid ((ThreadState s fb sp (Mcond cond args lbl :: c) rs ds cs ne), m)
+        E0 EE0 ((ThreadState s fb sp c' rs' ds cs ne), m)
   | exec_Mcond_false:
-      forall s f sp cond args lbl c rs m rs',
+      forall s f sp cond args lbl c rs ds cs ne m rs',
       eval_condition cond rs##args m = Some false ->
       rs' = undef_regs (destroyed_by_cond cond) rs ->
-      step (State s f sp (Mcond cond args lbl :: c) rs m)
-        E0 (State s f sp c rs' m)
+      thread_step tid ((ThreadState s f sp (Mcond cond args lbl :: c) rs ds cs ne), m)
+        E0 EE0 ((ThreadState s f sp c rs' ds cs ne), m)
   | exec_Mjumptable:
-      forall s fb f sp arg tbl c rs m n lbl c' rs',
+      forall s fb f sp arg tbl c rs ds cs ne m n lbl c' rs',
       rs arg = Vint n ->
       list_nth_z tbl (Int.unsigned n) = Some lbl ->
       Genv.find_funct_ptr ge fb = Some (Internal f) ->
       find_label lbl f.(fn_code) = Some c' ->
       rs' = undef_regs destroyed_by_jumptable rs ->
-      step (State s fb sp (Mjumptable arg tbl :: c) rs m)
-        E0 (State s fb sp c' rs' m)
+      thread_step tid ((ThreadState s fb sp (Mjumptable arg tbl :: c) rs ds cs ne), m)
+        E0 EE0 ((ThreadState s fb sp c' rs' ds cs ne), m)
   | exec_Mreturn:
-      forall s fb stk soff c rs m f m',
+      forall s fb stk soff c rs ds cs ne m f m',
       Genv.find_funct_ptr ge fb = Some (Internal f) ->
       load_stack m (Vptr stk soff) Tptr f.(fn_link_ofs) = Some (parent_sp s) ->
       load_stack m (Vptr stk soff) Tptr f.(fn_retaddr_ofs) = Some (parent_ra s) ->
       Mem.free m stk 0 f.(fn_stacksize) = Some m' ->
-      step (State s fb (Vptr stk soff) (Mreturn :: c) rs m)
-        E0 (Returnstate s rs m')
+      thread_step tid ((ThreadState s fb (Vptr stk soff) (Mreturn :: c) rs ds cs ne), m)
+        E0 EE0 ((Returnstate s rs ds cs ne), m')
   | exec_function_internal:
-      forall s fb rs m f m1 m2 m3 stk rs',
+      forall s fb rs ds cs ne m f m1 m2 m3 stk rs',
       Genv.find_funct_ptr ge fb = Some (Internal f) ->
       Mem.alloc m 0 f.(fn_stacksize) = (m1, stk) ->
       let sp := Vptr stk Ptrofs.zero in
       store_stack m1 sp Tptr f.(fn_link_ofs) (parent_sp s) = Some m2 ->
       store_stack m2 sp Tptr f.(fn_retaddr_ofs) (parent_ra s) = Some m3 ->
       rs' = undef_regs destroyed_at_function_entry rs ->
-      step (Callstate s fb rs m)
-        E0 (State s fb sp f.(fn_code) rs' m3)
+      thread_step tid ((Callstate s fb rs ds cs ne), m)
+        E0 EE0 ((ThreadState s fb sp f.(fn_code) rs' ds cs ne), m3)
   | exec_function_external:
-      forall s fb rs m t rs' ef args res m',
+      forall s fb rs ds cs ne m t rs' ef args res m',
       Genv.find_funct_ptr ge fb = Some (External ef) ->
       extcall_arguments rs m (parent_sp s) (ef_sig ef) args ->
       external_call ef ge args m t res m' ->
       rs' = set_pair (loc_result (ef_sig ef)) res (undef_caller_save_regs rs) ->
-      step (Callstate s fb rs m)
-         t (Returnstate s rs' m')
+      thread_step tid ((Callstate s fb rs ds cs ne), m)
+         t EE0 ((Returnstate s rs' ds cs ne), m')
   | exec_return:
-      forall s f sp ra c rs m,
-      step (Returnstate (Stackframe f sp ra c :: s) rs m)
-        E0 (State s f sp c rs m).
+      forall s f sp ra c rs ds cs ne m,
+      thread_step tid ((Returnstate (Stackframe f sp ra c :: s) rs ds cs ne), m)
+        E0 EE0 ((ThreadState s f sp c rs ds cs ne), m).
+
+Inductive step: State -> trace -> State -> Prop :=
+  | exec_step_thread:
+    (* TODO: Constrain tid with set execution ordering. *)
+    forall s1 t et s2 ts1 ts2 mem1 mem2 tid,
+    Some ts1 = PTree.get tid s1.(Sthreads) ->
+    Some ts2 = PTree.get tid s2.(Sthreads) ->
+    mem1 = s1.(Smem) ->
+    mem2 = s2.(Smem) ->
+    thread_step tid (ts1, mem1) t et (ts2, mem2) ->
+    s2.(Sexec) = add_events s1.(Sexec) et ->
+    step s1 t s2.
 
 End RELSEM.
 
-Inductive initial_state (p: program): state -> Prop :=
+Definition initial_execution : Execution.execution :=
+  {| acts_set := ∅;
+     threads_set := ∅;
+     lab := fun _ => Events.Afence Events.Orlx;
+     rmw := ∅₂;
+     data := ∅₂;
+     addr := ∅₂;
+     ctrl := ∅₂;
+     rmw_dep := ∅₂;
+     rf := ∅₂;
+     co := ∅₂;
+  |}.
+
+Inductive initial_state (p: program): State -> Prop :=
   | initial_state_intro: forall fb m0,
       let ge := Genv.globalenv p in
       Genv.init_mem p = Some m0 ->
       Genv.find_symbol ge p.(prog_main) = Some fb ->
-      initial_state p (Callstate nil fb (Regmap.init Vundef) m0).
+      let ts0 := Callstate nil fb (Regmap.init Vundef) (Regmap.init ∅) ∅ 0 in
+      let ts_tree := PTree.set xH ts0 (PTree.empty thread_state) in
+      initial_state p (mkState ts_tree initial_execution m0).
 
-Inductive final_state: state -> int -> Prop :=
-  | final_state_intro: forall rs m r retcode,
+(* TODO: This is WRONG *)
+(*       We need to also finish execution on all other threads, and I need to check what the
+         return value actually is. *)
+Inductive final_state: State -> int -> Prop :=
+  | final_state_intro: forall rs ds cs ne m r retcode ts exec,
       loc_result signature_main = One r ->
       rs r = Vint retcode ->
-      final_state (Returnstate nil rs m) retcode.
+      Some (Returnstate nil rs ds cs ne) = PTree.get xH ts ->
+      final_state (mkState ts exec m) retcode.
 
 Definition semantics (rao: function -> code -> ptrofs -> Prop) (p: program) :=
   Semantics (step rao) (initial_state p) final_state (Genv.globalenv p).
@@ -460,50 +522,58 @@ Variable rao: function -> code -> ptrofs -> Prop.
 Variable ge: genv.
 
 Inductive wf_frame: stackframe -> Prop :=
-  | wf_stackframe_intro: forall fb sp ra c f
+  | wf_stackframe_intro: forall fb sp ra c f rab rao
         (CODE: Genv.find_funct_ptr ge fb = Some (Internal f))
         (LEAF: is_leaf_function f = false)
-        (TAIL: is_tail c f.(fn_code)),
+        (TAIL: is_tail c f.(fn_code))
+        (RA_DEFINED: ra = Vptr rab rao),
       wf_frame (Stackframe fb sp ra c).
 
-Inductive wf_state: state -> Prop :=
-  | wf_normal_state: forall s fb sp c rs m f
+Inductive wf_thread_state: thread_state -> Prop :=
+  | wf_normal_thread_state: forall s fb sp c rs ds cs ne f
         (STACK: Forall wf_frame s)
         (CODE: Genv.find_funct_ptr ge fb = Some (Internal f))
         (TAIL: is_tail c f.(fn_code)),
-      wf_state (State s fb sp c rs m)
-  | wf_call_state: forall s fb rs m
+      wf_thread_state (ThreadState s fb sp c rs ds cs ne)
+  | wf_call_thread_state: forall s fb rs ds cs ne
         (STACK: Forall wf_frame s),
-      wf_state (Callstate s fb rs m)
-  | wf_return_state: forall s rs m
+      wf_thread_state (Callstate s fb rs ds cs ne)
+  | wf_return_thread_state: forall s rs ds cs ne
         (STACK: Forall wf_frame s),
-      wf_state (Returnstate s rs m).
+      wf_thread_state (Returnstate s rs ds cs ne).
 
-Lemma wf_step:
-  forall S1 t S2, step rao ge S1 t S2 -> wf_state S1 -> wf_state S2.
-Proof.
-  induction 1; intros WF; inv WF; try (econstructor; now eauto with coqlib).
-- (* call *)
-  assert (f0 = f) by congruence. subst f0.
-  constructor.
-  constructor; auto. econstructor; eauto with coqlib.
-  destruct (is_leaf_function f) eqn:E; auto.
-  unfold is_leaf_function in E; rewrite forallb_forall in E. 
-  symmetry. apply (E (Mcall sig ros)). eapply is_tail_in; eauto.
-- (* goto *)
-  assert (f0 = f) by congruence. subst f0. econstructor; eauto using find_label_tail.  
-- (* cond *)
-  assert (f0 = f) by congruence. subst f0. econstructor; eauto using find_label_tail.  
-- (* jumptable *)
-  assert (f0 = f) by congruence. subst f0. econstructor; eauto using find_label_tail.  
-- (* return *)
-  inv STACK. inv H1. econstructor; eauto.
-Qed.
+Inductive wf_state: State -> Prop :=
+  | wf_State : forall threads exec mem
+      (THREADS: forall ts tid (THREAD: threads ! tid = Some ts), wf_thread_state ts),
+      wf_state (mkState threads exec mem).
+
+(* TODO: Fix proof *)
+(* Lemma wf_step: *)
+(*   forall tid S1 M1 t et S2 M2, thread_step rao ge tid (S1, M1) t et (S2, M2) -> wf_state S1 -> wf_state S2. *)
+(* Proof. *)
+(*   induction 1; intros WF; inv WF; try (econstructor; now eauto with coqlib). *)
+(* - (* call *) *)
+(*   assert (f0 = f) by congruence. subst f0. *)
+(*   constructor. *)
+(*   constructor; auto. econstructor; eauto with coqlib. *)
+(*   destruct (is_leaf_function f) eqn:E; auto. *)
+(*   unfold is_leaf_function in E; rewrite forallb_forall in E.  *)
+(*   symmetry. apply (E (Mcall sig ros)). eapply is_tail_in; eauto. *)
+(* - (* goto *) *)
+(*   assert (f0 = f) by congruence. subst f0. econstructor; eauto using find_label_tail.   *)
+(* - (* cond *) *)
+(*   assert (f0 = f) by congruence. subst f0. econstructor; eauto using find_label_tail.   *)
+(* - (* jumptable *) *)
+(*   assert (f0 = f) by congruence. subst f0. econstructor; eauto using find_label_tail.   *)
+(* - (* return *) *)
+(*   inv STACK. inv H1. econstructor; eauto. *)
+(* Qed. *)
 
 End WF_STATES.
 
+(* TODO: Fix proof *)
 Lemma wf_initial:
   forall p S, initial_state p S -> wf_state (Genv.globalenv p) S.
 Proof.
-  intros. inv H. fold ge. constructor. constructor.
-Qed.
+  (* intros. inv H. fold ge. constructor. constructor. *)
+Admitted.

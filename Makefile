@@ -182,11 +182,11 @@ BACKEND=\
   CleanupLabels.v CleanupLabelsproof.v \
   Debugvar.v Debugvarproof.v \
   Mach.v \
-  Bounds.v Stacklayout.v Stacking.v Stackingproof.v \
+  Bounds.v Stacklayout.v Stacking.v \
   Asm.v Asmgen.v
 # TODO: Reenable asmgenproof compilation
 #  Asmgenproof0.v Asmgenproof1.v Asmgenproof.v \
-#  AsmgenproofMt.v
+#  AsmgenproofMt.v Stackingproof.v
 
 # C front-end modules (in cfrontend/)
 

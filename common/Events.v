@@ -20,6 +20,8 @@ From Coq Require Import String.
 Require Import Coqlib.
 Require Intv.
 From imm Require Events.
+From imm Require Import Execution.
+From hahn Require Hahn.
 Require Import AST Integers Floats Values Memory Globalenvs Builtins.
 Local Open Scope asttyp_scope.
 
@@ -36,6 +38,30 @@ Record execution_event := mkEEvent {
 }.
 Definition exec_trace := list execution_event.
 Definition EE0: exec_trace := nil.
+
+(* Section to isolate the Hahn import from the rest of the file, as it causes issues. *)
+Module NeedsHahn.
+  Import Hahn.
+  Definition add_event G ee := 
+    ({| acts_set := eq ee.(EE_id) ∪₁ G.(acts_set);
+       threads_set := G.(threads_set);
+       lab := upd G.(lab) ee.(EE_id) ee.(EE_label);
+       data := G.(data) ∪ ee.(EE_data) × (eq ee.(EE_id));
+       addr := G.(addr) ∪ ee.(EE_addr) × (eq ee.(EE_id));
+       ctrl := G.(ctrl) ∪ ee.(EE_ctrl) × (eq ee.(EE_id));
+       rmw := G.(rmw);
+       rmw_dep := G.(rmw_dep) (* TODO: ∪ drmw_dep × (eq e) *);
+       rf := G.(rf);
+       co := G.(co);
+    |}).
+End NeedsHahn.
+Definition add_event := NeedsHahn.add_event.
+
+Fixpoint add_events (exec: Execution.execution) (et : exec_trace) :=
+  match et with
+  | nil => exec
+  | (ee :: et) => add_events (add_event exec ee) et
+  end.
 
 (** * Events and traces *)
 

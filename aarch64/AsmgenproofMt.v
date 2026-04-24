@@ -8,6 +8,7 @@ Require Import Integers.
 Require Import ZArith.
 Require Import Memory.
 Require Import Events.
+Require Import Machregs.
 From imm Require Import Execution.
 From imm Require Import Arm.
 From imm Require Import imm.
@@ -89,7 +90,7 @@ From hahn Require Import Hahn.
 (**)
 Definition init_execution : execution :=
   {| acts_set := ∅;
-     threads_set := ∅;
+threads_set := ∅;
      lab := fun _ => Afence Orlx;
      rmw := ∅₂;
      data := ∅₂;
@@ -375,28 +376,6 @@ Definition return_address_offset (f: Mach.function) (c: Mach.code) (ofs: ptrofs)
   transl_code f c false = OK tc ->
   code_tail (Ptrofs.unsigned ofs) (fn_code tf) tc.
 
-
-Definition add_event G ee := 
-  {| acts_set := eq ee.(EE_id) ∪₁ G.(acts_set);
-     threads_set := G.(threads_set);
-     lab := upd G.(lab) ee.(EE_id) ee.(EE_label);
-     data := G.(data) ∪ ee.(EE_data) × (eq ee.(EE_id));
-     addr := G.(addr) ∪ ee.(EE_addr) × (eq ee.(EE_id));
-     ctrl := G.(ctrl) ∪ ee.(EE_ctrl) × (eq ee.(EE_id));
-     rmw := G.(rmw);
-     rmw_dep := G.(rmw_dep) (* TODO: ∪ drmw_dep × (eq e) *);
-     rf := G.(rf);
-     co := G.(co);
-  |}.
-
-Inductive execution_from_trace: exec_trace -> execution -> Prop :=
-  | eft_nil: execution_from_trace nil init_execution
-  | eft_cons: forall ee et g g',
-      execution_from_trace et g ->
-      g' = add_event g ee ->
-      execution_from_trace (ee :: et) g'
-  .
-
 (* Record thread_restricted_execution (G : execution) t (G' : execution) := *)
 (*   { tr_acts_set : (acts_set G') ≡₁ (acts_set G) ∩₁ Tid_ t; *)
 (*     tr_threads_set : (threads_set G') ⊆₁ eq t; *)
@@ -431,33 +410,280 @@ Record sub_execution (G' : execution) (G : execution) :=
 }.
 
 (* TODO: Actually use semantics here. *)
-Definition exec_trace_for_mach_prog (prog: Mach.program) := EE0.
-Definition exec_trace_for_asm_prog (prog: Asm.program) := EE0.
+
+Inductive mach_star (ge: Mach.genv): Mach.State -> Events.trace -> Mach.State -> Prop :=
+  | mach_star_refl: forall s,
+      mach_star ge s E0 s
+  | mach_star_step: forall rao s1 t1 s2 t2 s3 t,
+      Mach.step rao ge s1 t1 s2 ->
+      mach_star ge s2 t2 s3 ->
+      t = t1 ** t2 ->
+      mach_star ge s1 t s3.
+
+(* The execution is given by the one from the final state after any number of steps from
+   the initial state for a given program. *)
+Inductive exec_for_mach_prog (prog: Mach.program): execution -> Prop :=
+  | exec_for_mach_prog_refl:
+      forall exec ge s1 s2 t r,
+      Mach.initial_state prog s1 ->
+      Mach.final_state s2 r ->
+      mach_star ge s1 t s2 ->
+      exec = s2.(Mach.Sexec) ->
+      exec_for_mach_prog prog exec
+  .
+
+Inductive asm_star (ge: genv): Asm.State -> Events.trace -> Asm.State -> Prop :=
+  | asm_star_refl: forall s,
+      asm_star ge s E0 s
+  | asm_star_step: forall s1 t1 s2 t2 s3 t,
+      Asm.step ge s1 t1 s2 ->
+      asm_star ge s2 t2 s3 ->
+      t = t1 ** t2 ->
+      asm_star ge s1 t s3.
+
+Inductive asm_plus (ge: genv): Asm.State -> Events.trace -> Asm.State -> Prop :=
+  | plus_left: forall s1 t1 s2 t2 s3 t,
+      Asm.step ge s1 t1 s2 -> asm_star ge s2 t2 s3 -> t = t1 ** t2 ->
+      asm_plus ge s1 t s3.
+
+(* The execution is given by the one from the final state after any number of steps from
+   the initial state for a given program. *)
+Inductive exec_for_asm_prog (prog: Asm.program): execution -> Prop :=
+  | exec_for_asm_prog_refl:
+      forall exec ge s1 s2 t r,
+      Asm.initial_state prog s1 ->
+      Asm.final_state s2 r ->
+      asm_star ge s1 t s2 ->
+      exec = s2.(Asm.Sexec) ->
+      exec_for_asm_prog prog exec
+  .
+
+Inductive transl_code_at_pc (ge: Mach.genv):
+    Values.val -> block -> Mach.function -> Mach.code -> bool -> Asm.function -> Asm.code -> Prop :=
+  transl_code_at_pc_intro:
+    forall b ofs f c ep tf tc,
+    Genv.find_funct_ptr ge b = Some(Internal f) ->
+    transf_function f = Errors.OK tf ->
+    transl_code f c ep = OK tc ->
+    code_tail (Ptrofs.unsigned ofs) (fn_code tf) tc ->
+    transl_code_at_pc ge (Vptr b ofs) b f c ep tf tc.
+
+Inductive match_stack (ge : Mach.genv) : list Mach.stackframe -> Prop :=
+  | match_stack_nil:
+      match_stack ge nil
+  | match_stack_cons: forall fb sp ra c s f tf tc,
+      Genv.find_funct_ptr ge fb = Some (Internal f) ->
+      transl_code_at_pc ge ra fb f c false tf tc ->
+      sp <> Vundef ->
+      match_stack ge s ->
+      match_stack ge (Stackframe fb sp ra c :: s).
+
+Record agree (ms: Mach.regset) (sp: Values.val) (rs: Asm.regset) : Prop := mkagree {
+  agree_sp: rs#SP = sp;
+  agree_sp_def: sp <> Vundef;
+  agree_mregs: forall r: mreg, Val.lessdef (ms r) (rs#(preg_of r))
+}.
+
+(* regset -> depset -> ctrlset -> nat -> mem -> thread_state *)
+Inductive match_thread_states (ge : Mach.genv): Mach.thread_state -> Asm.thread_state -> Prop :=
+  | match_states_intro:
+      (* TODO: Constrain ds cs ne *)
+      forall s fb sp c ep ms mds rs ds cs ne f tf tc
+        (STACKS: match_stack ge s)
+        (FIND: Genv.find_funct_ptr ge fb = Some (Internal f))
+        (AT: transl_code_at_pc ge (rs PC) fb f c ep tf tc)
+        (AG: agree ms sp rs)
+        (DXP: ep = true -> rs#X15 = parent_sp s),
+      match_thread_states ge (Mach.ThreadState s fb sp c ms mds cs ne)
+                   (Asm.ThreadState rs ds cs ne)
+  | match_states_call:
+      (* TODO: Constrain ds cs ne *)
+      forall s fb ms mds rs ds cs ne
+        (STACKS: match_stack ge s)
+        (AG: agree ms (parent_sp s) rs)
+        (ATPC: rs PC = Vptr fb Ptrofs.zero)
+        (ATLR: rs RA = parent_ra s),
+      match_thread_states ge (Mach.Callstate s fb ms mds cs ne)
+                   (Asm.ThreadState rs ds cs ne)
+  | match_states_return:
+      (* TODO: Constrain ds cs ne *)
+      forall s ms mds rs ds cs ne
+        (STACKS: match_stack ge s)
+        (AG: agree ms (parent_sp s) rs)
+        (ATPC: rs PC = parent_ra s),
+      match_thread_states ge (Mach.Returnstate s ms mds cs ne)
+                   (Asm.ThreadState rs ds cs ne).
+
+Inductive match_states (ge : Mach.genv): Mach.State -> Asm.State -> Prop := 
+  | match_states_all:
+      forall s1 s2,
+      Mem.extends s1.(Mach.Smem) s2.(Asm.Smem) ->
+      (forall tid ts2,
+        Some ts2 = s2.(Asm.Sthreads) ! tid ->
+        exists ts1, Some ts1 = s1.(Mach.Sthreads) ! tid
+      ) ->
+      (forall tid ts1 ts2,
+        Some ts1 = s1.(Mach.Sthreads) ! tid ->
+        Some ts2 = s2.(Asm.Sthreads) ! tid ->
+        match_thread_states ge ts1 ts2
+      ) ->
+      match_states ge s1 s2.
 
 (* Source and target programs *)
 Variable prog: Mach.program.
 Variable tprog: Asm.program.
 (* Full execution for both source and target program *)
 Variable exec: execution.
+(* Partial executions for source and target programs *)
+Variable prog_exec : execution.
+Variable tprog_exec : execution.
 (* Partial executions constrained by the source and target programs *)
-Variable prog_exec: execution.
-Variable tprog_exec: execution.
+Hypothesis PROG_EXEC : exec_for_mach_prog prog prog_exec.
+Hypothesis TPROG_EXEC : exec_for_asm_prog tprog tprog_exec.
 (* Global environments for both source and target programs *)
 (* NOTE: Do we need these? *)
 Let ge := Genv.globalenv prog.
 Let tge := Genv.globalenv tprog.
-(* Execution traces for source and target programs *)
-Let prog_trace := exec_trace_for_mach_prog prog.
-Let tprog_trace := exec_trace_for_asm_prog tprog.
-(* Partial executions belong to their respective programs *)
-Hypothesis PROG_EXEC: execution_from_trace prog_trace prog_exec.
-Hypothesis TPROG_EXEC: execution_from_trace tprog_trace tprog_exec.
 (* Full execution contains all events from target partial execution *)
 Hypothesis EXEC_FOR_TPROG: sub_execution tprog_exec exec.
 (* Source program compiles into target program *)
 Hypothesis TRANSF: transf_program prog = OK tprog.
 (* The full execution is consistent under the ARMv8 memory model *)
 Hypothesis ARM_CONSISTENT: ArmConsistent exec.
+
+Theorem simulation:
+  forall s2 t s2', Asm.step tge s2 t s2' ->
+  forall s1, match_states ge s1 s2 ->
+  (match_states ge s1 s2' /\ t = E0) \/ (exists s1', Mach.step return_address_offset ge s1 t s1' /\ match_states ge s1' s2').
+Proof.
+intros.
+(* First, we destruct asm step to obtain the id of the thread we will be stepping. *)
+destruct H.
+(* Next, we destruct the matching of the base states in order to obtain the individual
+   thread_state matches. *)
+destruct H0.
+assert (exists s1ts1, Some s1ts1 = (Mach.Sthreads s1) ! tid) as [s1ts1 Hs1ts1].
+{
+  eapply H6.
+  exact H.
+}
+pose proof (H7 tid s1ts1 ts1 Hs1ts1 H).
+(* We can now destruct the specific threads match state to obtain hypotheses about the threads
+   state. *)
+destruct H8.
+- destruct H4.
+Admitted.
+
+Theorem main_result_in_R0: Conventions1.loc_result signature_main = One R0.
+Proof.
+  auto.
+Qed.
+
+Theorem asm_final_implies_mach_final:
+  forall s2 r, Asm.final_state s2 r ->
+  forall s1, match_states ge s1 s2 ->
+  Mach.wf_state ge s1 ->
+  Mach.final_state s1 r.
+Proof.
+  intros s2 r Hs2Final [s1threads s1exec s1mem] Hs1MatchesS2 s1wf.
+  destruct Hs2Final as [s2rs s2ds s2cs s2ne s2mem s2r s2threads s2exec Hs2PCeqNull Hs2X0eqS2r Hs2mt].
+  inversion Hs1MatchesS2 as [s1 s2 Hmext HthreadsExist HthreadsMatch Hs1eq Hs2eq].
+  simpl in *.
+  assert (exists s1mt, Some s1mt = s1threads ! 1) as [s1mt Hs1mt].
+  {
+    eapply HthreadsExist.
+    exact Hs2mt.
+  }
+  remember (ThreadState s2rs s2ds s2cs s2ne) as s2mt eqn:Heqs2mt.
+  pose proof (HthreadsMatch 1 s1mt s2mt Hs1mt Hs2mt) as HmainThreadsMatch.
+  rewrite Heqs2mt in *.
+  inversion HmainThreadsMatch.
+  - (* s1mt = ThreadState. *)
+    (* Matching thread states require that the code pointed to by the current mach stack frame
+       compiles to the code at the current asm program counter. *)
+    (* PC is a null pointer *)
+    rewrite Hs2PCeqNull in *.
+    (* Therefore, there is no code located at the current program counter. *)
+    inversion AT.
+    (* Which means the states can't match. *)
+  - (* s1mt = CallState. *)
+    (* Matching call states require that the asm program counter is pointing to the start of
+       the function being called. *)
+    (* PC is a null pointer *)
+    rewrite Hs2PCeqNull in *.
+    (* Therefore, there is no function located at the current program counter. *)
+    inversion ATPC.
+    (* Which means the states can't match. *)
+  - (* s1mt = ReturnState *)
+    (* Either we have a stackframe to return to or we don't. *)
+    destruct s.
+    + (* If we don't *)
+      eexists.
+      * exact main_result_in_R0.
+      * admit. (* TODO: return values match *)
+      * symmetry in H.
+        rewrite H in Hs1mt.
+        exact Hs1mt.
+    + (* If we do. *)
+      inversion s1wf.
+      assert (Mach.wf_thread_state ge s1mt) as Hs1mt_wf.
+      {
+        apply THREADS with (tid := 1).
+        symmetry in Hs1mt.
+        apply Hs1mt.
+      }
+      symmetry in H.
+      rewrite H in Hs1mt_wf.
+      inversion Hs1mt_wf.
+      rewrite Hs2PCeqNull in *.
+      unfold parent_ra in ATPC.
+      inversion STACK.
+      destruct s.
+      inversion H14.
+      rewrite RA_DEFINED in ATPC.
+      inversion ATPC.
+Admitted.
+
+Theorem asm_steps_implies_mach_steps: forall r t,
+  forall s2 s2', Asm.final_state s2' r ->
+  asm_star tge s2 t s2' ->
+  forall s1, match_states ge s1 s2 ->
+  Mach.wf_state ge s1 ->
+  exists s1', Mach.final_state s1' r /\ mach_star ge s1 t s1' /\ match_states ge s1' s2'.
+Proof.
+  intros r t s2 s2' Hs2'final Hasm_star.
+  induction Hasm_star as [s2'| s2 t1 s t2 s2' t Hstep Hasm_star Hih Ht].
+  - intros s1 Hs1MatchesS2 Hwf_s1.
+    exists s1.
+    split; [| split].
+    + apply asm_final_implies_mach_final with (s2 := s2'); auto.
+    + constructor.
+    + auto.
+  - intros s1 Hs1MatchesS2 Hwf_s1.
+    destruct (simulation s2 t1 s Hstep s1).
+    + exact Hs1MatchesS2.
+    + destruct H as [Hs1MatchesS Ht1EqE0].
+      specialize (Hih Hs2'final s1 Hs1MatchesS Hwf_s1).
+      rewrite Ht1EqE0 in Ht.
+      simpl in Ht.
+      rewrite Ht.
+      exact Hih.
+    + destruct H as [s' [HMachStep HMachMatch]].
+      assert (Hwf': Mach.wf_state ge s').
+      {
+        admit. (* TODO: Proof step is well founded. *)
+      }
+      specialize (Hih Hs2'final s' HMachMatch Hwf').
+      destruct Hih as [s1' [Hs1'Final [Hs'ToS1' Hs1'MatchesS2']]].
+      exists s1'.
+      split; [| split].
+      * exact Hs1'Final.
+      * econstructor.
+        -- exact HMachStep.
+        -- exact Hs'ToS1'.
+        -- exact Ht.
+      * exact Hs1'MatchesS2'.
+Admitted.
 
 Theorem prog_tprog_share_execution: sub_execution prog_exec exec.
 Proof.

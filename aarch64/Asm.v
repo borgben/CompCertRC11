@@ -19,6 +19,7 @@ Require Import Values Memory Events Globalenvs Smallstep.
 Require Import Locations Conventions.
 Require Stacklayout.
 From imm Require Events.
+From imm Require Import Execution.
 
 (** * Abstract syntax *)
 
@@ -599,7 +600,7 @@ Definition exec_load (chunk: memory_chunk) (transf: val -> val)
       let Eid := Events.ThreadEvent tid ne in
       let adeps := eval_addressing_deps a ds in
       (* TODO: Correct modes *)
-      let EE := mkEEvent Eid (Events.Astore Events.Xpln Events.Opln addr (transf v)) ∅ adeps cs
+      let EE := mkEEvent Eid (Events.Aload false Events.Opln addr (transf v)) ∅ adeps cs
       in Next (nextinstr (rs#r <- (transf v))) (ds#r <- (eq Eid)) cs m (EE :: nil)
   end.
 
@@ -615,7 +616,7 @@ Definition exec_store (chunk: memory_chunk)
       let Eid := Events.ThreadEvent tid ne in
       let adeps := eval_addressing_deps a ds in
       (* TODO: Correct modes *)
-      let EE := mkEEvent Eid (Events.Aload false Events.Opln addr v) ds#r adeps cs
+      let EE := mkEEvent Eid (Events.Astore Events.Xpln Events.Opln addr v) ds#r adeps cs
       in Next (nextinstr rs) ds cs m' (EE :: nil)
   end.
 
@@ -1268,16 +1269,16 @@ Definition loc_external_result (sg: signature) : rpair preg :=
 
 (** Execution of the instruction at [rs#PC]. *)
 
-Inductive state: Type :=
-  | State: state.
-
 Inductive thread_state: Type :=
-  | ThreadState: regset -> depset -> ctrlset -> nat -> mem -> thread_state.
+  | ThreadState: regset -> depset -> ctrlset -> nat -> thread_state.
 
-Inductive step: state -> trace -> state -> Prop :=
-  .
+Record State := mkState {
+  Sthreads : PTree.t thread_state;
+  Sexec : Execution.execution;
+  Smem : mem;
+}.
 
-Inductive thread_step (tid: Events.thread_id): thread_state -> trace -> exec_trace -> thread_state -> Prop :=
+Inductive thread_step (tid: Events.thread_id): (thread_state * mem) -> trace -> exec_trace -> (thread_state * mem) -> Prop :=
   | exec_step_internal:
       forall b ofs f i rs ds cs ne m rs' ds' cs' ne' m' et,
       rs PC = Vptr b ofs ->
@@ -1285,7 +1286,7 @@ Inductive thread_step (tid: Events.thread_id): thread_state -> trace -> exec_tra
       find_instr (Ptrofs.unsigned ofs) f.(fn_code) = Some i ->
       exec_instr f i rs ds cs tid ne m = Next rs' ds' cs' m' et ->
       ne' = (ne + (length et))%nat ->
-      thread_step tid (ThreadState rs ds cs ne m) E0 et (ThreadState rs' ds' cs' ne m')
+      thread_step tid ((ThreadState rs ds cs ne), m) E0 et ((ThreadState rs' ds' cs' ne), m')
   | exec_step_builtin:
       forall b ofs f ef args res rs ds cs ne m vargs t vres rs' ds' cs' ne' m',
       rs PC = Vptr b ofs ->
@@ -1302,7 +1303,7 @@ Inductive thread_step (tid: Events.thread_id): thread_state -> trace -> exec_tra
       cs = cs' ->
       (* TODO: Constrain ne & ne' *)
       ne = ne' ->
-      thread_step tid (ThreadState rs ds cs ne m) t EE0 (ThreadState rs' ds' cs' ne' m')
+      thread_step tid ((ThreadState rs ds cs ne), m) t EE0 ((ThreadState rs' ds' cs' ne'), m')
   | exec_step_external:
       forall b ef args res rs ds cs ne m t rs' ds' cs' ne' m',
       rs PC = Vptr b Ptrofs.zero ->
@@ -1316,13 +1317,39 @@ Inductive thread_step (tid: Events.thread_id): thread_state -> trace -> exec_tra
       cs = cs' ->
       (* TODO: Constrain ne & ne' *)
       ne = ne' ->
-      thread_step tid (ThreadState rs ds cs ne m) t EE0  (ThreadState rs' ds' cs' ne' m').
+      thread_step tid ((ThreadState rs ds cs ne), m) t EE0 ((ThreadState rs' ds' cs' ne'), m').
+
+Inductive step: State -> trace -> State -> Prop :=
+  | exec_step_thread:
+    (* TODO: Constrain tid with set execution ordering. *)
+    forall s1 t et s2 ts1 ts2 mem1 mem2 tid,
+    Some ts1 = PTree.get tid s1.(Sthreads) ->
+    Some ts2 = PTree.get tid s2.(Sthreads) ->
+    mem1 = s1.(Smem) ->
+    mem2 = s2.(Smem) ->
+    thread_step tid (ts1, mem1) t et (ts2, mem2) ->
+    s2.(Sexec) = add_events s1.(Sexec) et ->
+    step s1 t s2
+  .
 
 End RELSEM.
 
 (** Execution of whole programs. *)
 
-Inductive initial_state (p: program): state -> Prop :=
+Definition initial_execution : execution :=
+  {| acts_set := ∅;
+     threads_set := ∅;
+     lab := fun _ => Events.Afence Events.Orlx;
+     rmw := ∅₂;
+     data := ∅₂;
+     addr := ∅₂;
+     ctrl := ∅₂;
+     rmw_dep := ∅₂;
+     rf := ∅₂;
+     co := ∅₂;
+  |}.
+
+Inductive initial_state (p: program): State -> Prop :=
   | initial_state_intro: forall m0,
       Genv.init_mem p = Some m0 ->
       let ge := Genv.globalenv p in
@@ -1333,13 +1360,19 @@ Inductive initial_state (p: program): state -> Prop :=
         # SP <- Vnullptr in
       let ds0 := Pregmap.init ∅ in
       let cs0 := ∅ in
-      initial_state p (State rs0 ds0 cs0 0 m0).
+      let ts0 := ThreadState rs0 ds0 cs0 0 in
+      let ts_tree := PTree.set xH ts0 (PTree.empty thread_state) in
+      initial_state p (mkState ts_tree initial_execution m0).
 
-Inductive final_state: state -> int -> Prop :=
-  | final_state_intro: forall rs ds cs ne m r,
+(* TODO: This is WRONG *)
+(*       We need to also finish execution on all other threads, and I need to check what the
+         return value actually is. *)
+Inductive final_state: State -> int -> Prop :=
+  | final_state_intro: forall rs ds cs ne m r ts exec,
       rs#PC = Vnullptr ->
       rs#X0 = Vint r ->
-      final_state (State rs ds cs ne m) r.
+      Some (ThreadState rs ds cs ne) = PTree.get xH ts ->
+      final_state (mkState ts exec m) r.
 
 Definition semantics (p: program) :=
   Semantics step (initial_state p) final_state (Genv.globalenv p).
