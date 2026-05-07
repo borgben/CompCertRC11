@@ -1769,6 +1769,13 @@ Proof.
   intros. destruct globalenvs_match. apply mge_symb0.
 Qed.
 
+Theorem find_symbol_match':
+  forall (s : ident),
+  find_symbol (globalenv p) s = find_symbol (globalenv tp) s.
+Proof.
+  symmetry. apply find_symbol_match.
+Qed.
+
 Theorem senv_match:
   Senv.equiv (to_senv (globalenv p)) (to_senv (globalenv tp)).
 Proof.
@@ -1785,6 +1792,19 @@ Proof.
   inv H2; auto.
 Qed.
 
+Lemma store_init_data_list_match':
+  forall idl m b ofs m',
+  store_init_data_list (globalenv tp) m b ofs idl = Some m' ->
+  store_init_data_list (globalenv p) m b ofs idl = Some m'.
+Proof.
+  induction idl; simpl; intros.
+- auto.
+- destruct (store_init_data (globalenv tp) m b ofs a) as [m1|] eqn:S; try discriminate.
+  assert (X: store_init_data (globalenv p) m b ofs a = Some m1).
+  { destruct a; auto. simpl; rewrite find_symbol_match'; auto. }
+  rewrite X. auto.
+Qed.
+
 Lemma store_init_data_list_match:
   forall idl m b ofs m',
   store_init_data_list (globalenv p) m b ofs idl = Some m' ->
@@ -1796,6 +1816,29 @@ Proof.
   assert (X: store_init_data (globalenv tp) m b ofs a = Some m1).
   { destruct a; auto. simpl; rewrite find_symbol_match; auto. }
   rewrite X. auto.
+Qed.
+
+Lemma alloc_globals_match':
+  forall gl1 gl2, list_forall2 (match_ident_globdef match_fundef match_varinfo ctx) gl1 gl2 ->
+  forall m m',
+  alloc_globals (globalenv tp) m gl2 = Some m' ->
+  alloc_globals (globalenv p) m gl1 = Some m'.
+Proof.
+  induction 1; simpl; intros.
+- auto.
+- destruct (alloc_global (globalenv tp) m b1) as [m1|] eqn:?; try discriminate.
+  assert (X: alloc_global (globalenv p) m a1 = Some m1).
+  { destruct a1 as [id1 g1]; destruct b1 as [id2 g2]; destruct H; simpl in *.
+    subst id1. inv H2.
+  - auto.
+  - inv H; simpl in *.
+    set (sz := init_data_list_size init) in *.
+    destruct (Mem.alloc m 0 sz) as [m2 b] eqn:?.
+    destruct (store_zeros m2 b 0 sz) as [m3|] eqn:?; try discriminate.
+    destruct (store_init_data_list (globalenv tp) m3 b 0 init) as [m4|] eqn:?; try discriminate.
+    erewrite store_init_data_list_match'; eauto.
+  }
+  rewrite X; eauto.
 Qed.
 
 Lemma alloc_globals_match:
@@ -1819,6 +1862,13 @@ Proof.
     erewrite store_init_data_list_match; eauto.
   }
   rewrite X; eauto.
+Qed.
+
+Theorem init_mem_match':
+  forall m, init_mem tp = Some m -> init_mem p = Some m.
+Proof.
+  unfold init_mem; intros.
+  eapply alloc_globals_match'; eauto. apply progmatch.
 Qed.
 
 Theorem init_mem_match:
@@ -1869,6 +1919,12 @@ Theorem senv_transf_partial:
   Senv.equiv (to_senv (globalenv p)) (to_senv (globalenv tp)).
 Proof.
   intros. eapply (senv_match progmatch).
+Qed.
+
+Theorem init_mem_transf_partial':
+  forall m, init_mem tp = Some m -> init_mem p = Some m.
+Proof.
+  eapply (init_mem_match' progmatch).
 Qed.
 
 Theorem init_mem_transf_partial:

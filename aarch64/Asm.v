@@ -1350,12 +1350,13 @@ Definition initial_execution : execution :=
   |}.
 
 Inductive initial_state (p: program): State -> Prop :=
-  | initial_state_intro: forall m0,
+  | initial_state_intro: forall fb m0,
       Genv.init_mem p = Some m0 ->
       let ge := Genv.globalenv p in
+      Genv.find_symbol ge p.(prog_main) = Some fb ->
       let rs0 :=
         (Pregmap.init Vundef)
-        # PC <- (Genv.symbol_address ge p.(prog_main) Ptrofs.zero)
+        # PC <- (Vptr fb Ptrofs.zero)
         # RA <- Vnullptr
         # SP <- Vnullptr in
       let ds0 := Pregmap.init ∅ in
