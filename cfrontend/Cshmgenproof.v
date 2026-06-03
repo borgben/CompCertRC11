@@ -1492,8 +1492,8 @@ Inductive match_states: Clight.state -> Csharpminor.state -> Prop :=
           (MTR: match_transl ts tk ts' tk')
           (MENV: match_env e te)
           (MK: match_cont cu.(prog_comp_env) (Clight.fn_return f) nbrk ncnt k tk),
-      match_states (Clight.State f s k e le m)
-                   (State tf ts' tk' te le m)
+      match_states (Clight.State f s k e le m) (State tf ts' tk' te le m)
+  
   | match_callstate:
       forall fd args k m tfd tk targs tres cconv cu ce
           (LINK: linkorder cu prog)
@@ -1502,14 +1502,13 @@ Inductive match_states: Clight.state -> Csharpminor.state -> Prop :=
           (ISCC: Clight.is_call_cont k)
           (TY: type_of_fundef fd = Tfunction targs tres cconv)
           (CASTED: Val.has_argtype_list args (List.map argtype_of_type targs)),
-      match_states (Clight.Callstate fd args k m)
-                   (Callstate tfd args tk m)
+      match_states (Clight.Callstate fd args k m) (Callstate tfd args tk m)
+  
   | match_returnstate:
       forall res tres k m tk ce
           (MK: match_cont ce tres 0%nat 0%nat k tk)
           (WT: wt_val res tres),
-      match_states (Clight.Returnstate res k m)
-                   (Returnstate res tk m).
+      match_states (Clight.Returnstate res k m) (Returnstate res tk m).
 
 Remark match_states_skip:
   forall f e le te nbrk ncnt k tf tk m cu,

@@ -408,4 +408,4 @@ let camlfloat_of_coqfloat f =
 let coqfloat32_of_camlfloat f =
   Float32.of_bits(coqint_of_camlint(Int32.bits_of_float f))
 let camlfloat_of_coqfloat32 f =
-  Int32.float_of_bits(camlint_of_coqint(Float32.to_bits f))
+  Int32.float_of_bits(camlint_of_coqint(Float32.to_bits f)) *)

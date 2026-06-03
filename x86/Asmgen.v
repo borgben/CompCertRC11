@@ -565,8 +565,7 @@ Definition transl_op
       OK (match normalize_addrmode_64 am with
           | (am', None)       => Pleaq r am' :: k
           | (am', Some delta) => Pleaq r am' :: Paddq_ri r delta :: k
-          end)
-(**)
+          end) 
   | Onegf, a1 :: nil =>
       assertion (mreg_eq a1 res);
       do r <- freg_of res; OK (Pnegd r :: k)
@@ -638,8 +637,7 @@ Definition transl_op
       transl_sel c args r r2 k
   | _, _ =>
       Error(msg "Asmgen.transl_op")
-  end.
-
+  end. 
 (** Translation of memory loads and stores *)
 
 Definition transl_load (chunk: memory_chunk)
@@ -690,7 +688,7 @@ Definition transl_store (chunk: memory_chunk)
 
 (** Translation of a Mach instruction. *)
 
-Definition transl_instr (f: Mach.function) (i: Mach.instruction)
+(* Definition transl_instr (f: Mach.function) (i: Mach.instruction)
                         (ax_is_parent: bool) (k: code) :=
   match i with
   | Mgetstack ofs ty dst =>
@@ -791,4 +789,4 @@ Definition transf_fundef (f: Mach.fundef) : res Asm.fundef :=
 
 Definition transf_program (p: Mach.program) : res Asm.program :=
   transform_partial_program transf_fundef p.
-
+ *)

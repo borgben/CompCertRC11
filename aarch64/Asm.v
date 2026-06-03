@@ -1211,7 +1211,10 @@ Definition exec_instr (f: function) (i: instruction) (rs: regset) (ds: depset) (
 
 Definition preg_of (r: mreg) : preg :=
   match r with
-  | R0 => X0   | R1 => X1   | R2 => X2   | R3 => X3
+  | R0 => X0   
+  | R1 => X1   
+  | R2 => X2   
+  | R3 => X3
   | R4 => X4   | R5 => X5   | R6 => X6   | R7 => X7
   | R8 => X8   | R9 => X9   | R10 => X10 | R11 => X11
   | R12 => X12 | R13 => X13 | R14 => X14 | R15 => X15
