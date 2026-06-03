@@ -700,6 +700,35 @@ Inductive thread_step (tid: Events.thread_id): nat -> thread_state -> trace -> e
     thread_step tid ne (TReturnstate v (Kcall optid f e le k) m)
         E0 EE0 (TState f Sskip k e (set_opttemp optid v le) m).
 
+
+(** ** Thread-wise semantics *)
+
+Inductive initial_thread_state: thread_state -> Prop := 
+  | initial_thread_state_intro: forall f m0, 
+      initial_thread_state (TCallstate f nil Kstop m0). 
+
+Inductive final_thread_state: thread_state -> int -> Prop :=
+  | final_thread_state_intro: forall r m, 
+      final_thread_state (TReturnstate (Vint r) Kstop m) r. 
+
+
+Lemma threadwise_semantics_receptive: 
+  forall tid ne t1 t2 etrc ts ts1, 
+    match_traces ge t1 t2 ->
+      thread_step tid ne ts t1 etrc ts1 -> 
+        exists ts2, thread_step tid ne ts t2 etrc ts2.  
+Proof. 
+  intros.             
+  assert (t1 = E0 -> exists ts2, thread_step tid ne ts t2 etrc ts2).  
+    intros. subst. inv H. exists ts1.  auto. 
+  inversion H0; subst; auto. 
+    -- exploit external_call_receptive; eauto.  intros [vres2 [m2 EC2]]. 
+       econstructor; econstructor; eauto. 
+    -- exploit external_call_receptive; eauto. intros [vres2 [m2 EC2]]. 
+    exists (TReturnstate vres2 k m2). econstructor; eauto.
+Qed.  
+(** ** Whole-program semantics *)
+
 Record State := mkState {
   Sthreads : PTree.t thread_state;
   Sexec : Execution.execution;
@@ -713,10 +742,7 @@ Inductive step: State -> trace -> State -> Prop :=
     thread_step tid ne ts1 t etrc ts2 ->
     s2.(Sexec) = add_events s1.(Sexec) etrc ->
     step s1 t s2
-  .
-
-
-(** ** Whole-program semantics *)
+.
 
 (** Execution of whole programs are described as sequences of transitions
   from an initial state to a final state.  An initial state is a [Callstate]
@@ -793,6 +819,8 @@ Definition semantics2 (p: program) :=
 
 (** This semantics is receptive to changes in events. *)
 
+
+
 Lemma semantics_receptive:
   forall (p: program), receptive (semantics1 p).
 Proof with eauto. 
@@ -803,13 +831,29 @@ Proof with eauto.
     intros. subst. inv H0. exists s1; auto. 
   inversion H; subst. inversion H4; subst; auto.    
   (* builtin *)
-  - exploit external_call_receptive; eauto. intros [vres2 [m2 EC2]]. 
-    econstructor; econstructor. apply H2. apply H3.    
-  (* external *)
-  exploit external_call_receptive; eauto. intros [vres2 [m2 EC2]].
-  exists (Returnstate vres2 k m2). econstructor; eauto.
+  - set (ts :=  (TState f (Sbuiltin optid ef tyargs al) k e le m)). 
+    set (ts1 :=(TState f Sskip k e (set_opttemp optid vres le) m')).  
+    pose proof (threadwise_semantics_receptive ge (function_entry1 ge) tid ne t1 t2 etrc ts ts1 H0 H4) as TSR.
+    destruct TSR as [ts2 TSR].  
+    econstructor. econstructor. Focus 3. apply TSR. eauto. 
+    set (s2 := (mkState (PTree.set tid (ts2) (Sthreads s)) (add_events (Sexec s) etrc))).        
+    assert (ST2: Some ts2 = (Sthreads s2) ! tid). 
+    -- simpl. rewrite PTree.gss. eauto. 
+    -- eauto. 
+    -- simpl. eauto. 
+  - set (ts := (TCallstate (External ef targs tres cconv) vargs k m)).  
+    set (ts1 :=(TReturnstate vres k m')).   
+    pose proof (threadwise_semantics_receptive ge (function_entry1 ge) tid ne t1 t2 EE0 ts ts1 H0 H4) as TSR.
+    destruct TSR as [ts2 TSR].  
+    econstructor. econstructor. Focus 3. apply TSR. eauto. 
+    set (s2 := (mkState (PTree.set tid (ts2) (Sthreads s)) (add_events (Sexec s) EE0))).        
+    assert (ST2: Some ts2 = (Sthreads s2) ! tid). 
+    -- simpl. rewrite PTree.gss. eauto. 
+    -- eauto. 
+    -- simpl. eauto.  
+  -             
 (* trace length *)
-  red; simpl; intros. inv H; simpl; try lia.
-  eapply external_call_trace_length; eauto.
-  eapply external_call_trace_length; eauto.
+  red; simpl; intros. inv H; inv H2; simpl; try lia. 
+  eapply external_call_trace_length; eauto. 
+  eapply external_call_trace_length; eauto. 
 Qed.
