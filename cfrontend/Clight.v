@@ -409,7 +409,7 @@ Inductive eval_expr: Events.thread_id -> nat -> expr -> exec_trace -> val -> Pro
       deref_loc (typeof a) m loc ofs bf v ->
       let Eid := Events.ThreadEvent tid ne in  
       let exec := mkEEvent Eid (Events.Aload false Events.Opln (Vptr loc ofs) v) ∅ ∅ ∅ in 
-      eval_expr tid (ne + 1) a etrc v
+      eval_expr tid (ne + 1) a (etrc ++ (exec::nil))  v
 
 (** [eval_lvalue ge e m a b ofs] defines the evaluation of expression [a]
   in l-value position.  The result is the memory location [b, ofs]
@@ -726,7 +726,8 @@ Proof.
        econstructor; econstructor; eauto. 
     -- exploit external_call_receptive; eauto. intros [vres2 [m2 EC2]]. 
     exists (TReturnstate vres2 k m2). econstructor; eauto.
-Qed.  
+Qed. 
+
 (** ** Whole-program semantics *)
 
 Record State := mkState {
@@ -818,9 +819,6 @@ Definition semantics2 (p: program) :=
   Semantics_gen step2 (initial_state p) final_state ge ge.
 
 (** This semantics is receptive to changes in events. *)
-
-
-
 Lemma semantics_receptive:
   forall (p: program), receptive (semantics1 p).
 Proof with eauto. 
@@ -838,9 +836,10 @@ Proof with eauto.
     econstructor. econstructor. Focus 3. apply TSR. eauto. 
     set (s2 := (mkState (PTree.set tid (ts2) (Sthreads s)) (add_events (Sexec s) etrc))).        
     assert (ST2: Some ts2 = (Sthreads s2) ! tid). 
-    -- simpl. rewrite PTree.gss. eauto. 
+    -- simpl. rewrite PTree.gss...  
     -- eauto. 
-    -- simpl. eauto. 
+    -- simpl... 
+  (* external *) 
   - set (ts := (TCallstate (External ef targs tres cconv) vargs k m)).  
     set (ts1 :=(TReturnstate vres k m')).   
     pose proof (threadwise_semantics_receptive ge (function_entry1 ge) tid ne t1 t2 EE0 ts ts1 H0 H4) as TSR.
@@ -851,9 +850,8 @@ Proof with eauto.
     -- simpl. rewrite PTree.gss. eauto. 
     -- eauto. 
     -- simpl. eauto.  
-  -             
-(* trace length *)
-  red; simpl; intros. inv H; inv H2; simpl; try lia. 
-  eapply external_call_trace_length; eauto. 
-  eapply external_call_trace_length; eauto. 
+  - (* trace length *)
+    red; simpl; intros. inv H; inv H2; simpl; try lia. 
+    eapply external_call_trace_length; eauto. 
+    eapply external_call_trace_length; eauto. 
 Qed.
