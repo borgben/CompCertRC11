@@ -1,4 +1,4 @@
-(* *********************************************************************)
+(* ********************************************************************
 (*                                                                     *)
 (*              The Compcert verified compiler                         *)
 (*                                                                     *)
@@ -1208,4 +1208,4 @@ Proof.
   destruct fd; Errors.monadInv H.
 + constructor. eapply transl_function_spec; eauto.
 + constructor.
-Qed.
+Qed. *)

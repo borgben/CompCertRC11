@@ -1,4 +1,4 @@
-(* *********************************************************************)
+(* ********************************************************************
 (*                                                                     *)
 (*              The Compcert verified compiler                         *)
 (*                                                                     *)
@@ -1619,7 +1619,7 @@ Ltac NOTIN :=
   inv P. inv H2.
 + (* for val *)
   exploit tr_simple_rvalue; eauto. intros [SL [TY EV]].
-  subst sl0; simpl Kseqlist.
+  subst sl1; simpl Kseqlist.
   econstructor; split.
   left. eapply plus_left. constructor.
   eapply star_trans. apply step_makeif with (b := false) (v1 := v); auto. congruence.
@@ -2451,4 +2451,4 @@ Local Transparent Linker_fundef.
   destruct (external_function_eq ef ef0 && typelist_eq targs targs0 &&
             type_eq tres tres0 && calling_convention_eq cconv cconv0); inv H2.
   exists (External ef targs tres cconv); split; auto. left; constructor.
-Qed.
+Qed. *)

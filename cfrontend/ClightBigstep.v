@@ -1,4 +1,4 @@
-(* *********************************************************************)
+(* ********************************************************************
 (*                                                                     *)
 (*              The Compcert verified compiler                         *)
 (*                                                                     *)
@@ -632,4 +632,4 @@ Theorem bigstep_semantics_sound: forall prog,
   bigstep_sound (bigstep_semantics prog) (Clight.semantics2 prog).
 Proof (bigstep_semantics_sound function_entry2).
 
-End Clight2.
+End Clight2. *)

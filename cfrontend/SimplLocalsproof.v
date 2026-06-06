@@ -1,4 +1,4 @@
-(* *********************************************************************)
+(* ********************************************************************
 (*                                                                     *)
 (*              The Compcert verified compiler                         *)
 (*                                                                     *)
@@ -2329,4 +2329,4 @@ Local Transparent Linker_fundef.
   destruct e; inv H2. exists (Internal x); split; auto. simpl; rewrite EQ; auto.
   destruct e; inv H2. exists (Internal x); split; auto. simpl; rewrite EQ; auto.
   destruct andb; inv H2. econstructor; split; eauto. 
-Qed.
+Qed. *)

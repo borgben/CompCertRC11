@@ -11,7 +11,8 @@
 (* *********************************************************************)
 
 (** * Correctness of the translation from Clight to C#minor. *)
-
+From hahn Require Import Hahn.
+From imm Require Import Execution.
 Require Import Coqlib Errors Maps Integers Floats.
 Require Import AST Linking.
 Require Import Values Events Memory Globalenvs Smallstep.
@@ -197,36 +198,36 @@ Hypothesis LINK: linkorder cunit prog.
 Variable ge: genv.
 
 Lemma make_intconst_correct:
-  forall n e le m,
-  eval_expr ge e le m (make_intconst n) (Vint n).
+  forall tid ne n e le m,
+  eval_expr ge e le m tid ne (make_intconst n) EE0 (Vint n).
 Proof.
   intros. unfold make_intconst. econstructor. reflexivity.
 Qed.
 
 Lemma make_floatconst_correct:
-  forall n e le m,
-  eval_expr ge e le m (make_floatconst n) (Vfloat n).
+  forall tid ne n e le m,
+  eval_expr ge e le m tid ne (make_floatconst n) EE0 (Vfloat n).
 Proof.
   intros. unfold make_floatconst. econstructor. reflexivity.
 Qed.
 
 Lemma make_singleconst_correct:
-  forall n e le m,
-  eval_expr ge e le m (make_singleconst n) (Vsingle n).
+  forall tid ne n e le m,
+  eval_expr ge e le m tid ne (make_singleconst n) EE0 (Vsingle n).
 Proof.
   intros. unfold make_singleconst. econstructor. reflexivity.
 Qed.
 
 Lemma make_longconst_correct:
-  forall n e le m,
-  eval_expr ge e le m (make_longconst n) (Vlong n).
+  forall tid ne n e le m,
+  eval_expr ge e le m tid ne (make_longconst n) EE0 (Vlong n).
 Proof.
   intros. unfold make_floatconst. econstructor. reflexivity.
 Qed.
 
 Lemma make_ptrofsconst_correct:
-  forall n e le m,
-  eval_expr ge e le m (make_ptrofsconst n) (Vptrofs (Ptrofs.repr n)).
+  forall tid ne n e le m,
+  eval_expr ge e le m tid ne (make_ptrofsconst n) EE0 (Vptrofs (Ptrofs.repr n)).
 Proof.
   intros. unfold Vptrofs, make_ptrofsconst. destruct Archi.ptr64 eqn:SF.
 - replace (Ptrofs.to_int64 (Ptrofs.repr n)) with (Int64.repr n).
@@ -238,25 +239,25 @@ Proof.
 Qed.
 
 Lemma make_singleoffloat_correct:
-  forall a n e le m,
-  eval_expr ge e le m a (Vfloat n) ->
-  eval_expr ge e le m (make_singleoffloat a) (Vsingle (Float.to_single n)).
+  forall tid ne etrc a n e le m,
+  eval_expr ge e le m tid ne a etrc (Vfloat n) ->
+  eval_expr ge e le m tid ne (make_singleoffloat a) etrc (Vsingle (Float.to_single n)).
 Proof.
   intros. econstructor. eauto. auto.
 Qed.
 
 Lemma make_floatofsingle_correct:
-  forall a n e le m,
-  eval_expr ge e le m a (Vsingle n) ->
-  eval_expr ge e le m (make_floatofsingle a) (Vfloat (Float.of_single n)).
+  forall tid ne etrc a n e le m,
+  eval_expr ge e le m tid ne a etrc (Vsingle n) ->
+  eval_expr ge e le m tid ne (make_floatofsingle a) etrc (Vfloat (Float.of_single n)).
 Proof.
   intros. econstructor. eauto. auto.
 Qed.
 
 Lemma make_floatofint_correct:
-  forall a n sg e le m,
-  eval_expr ge e le m a (Vint n) ->
-  eval_expr ge e le m (make_floatofint a sg) (Vfloat(cast_int_float sg n)).
+  forall tid ne etrc a n sg e le m,
+  eval_expr ge e le m tid ne a etrc (Vint n) ->
+  eval_expr ge e le m tid ne (make_floatofint a sg) etrc (Vfloat(cast_int_float sg n)).
 Proof.
   intros. unfold make_floatofint, cast_int_float.
   destruct sg; econstructor; eauto.
@@ -269,50 +270,63 @@ Hint Constructors eval_expr eval_exprlist: cshm.
 Hint Extern 2 (@eq trace _ _) => traceEq: cshm.
 
 Lemma make_cmpu_ne_zero_correct:
-  forall e le m a n,
-  eval_expr ge e le m a (Vint n) ->
-  eval_expr ge e le m (make_cmpu_ne_zero a) (Vint (if Int.eq n Int.zero then Int.zero else Int.one)).
+  forall tid ne etrc e le m a n,
+  eval_expr ge e le m tid ne a etrc (Vint n) ->
+  eval_expr ge e le m tid ne (make_cmpu_ne_zero a) etrc (Vint (if Int.eq n Int.zero then Int.zero else Int.one)).
 Proof.
   intros.
-  assert (DEFAULT: eval_expr ge e le m (Ebinop (Ocmpu Cne) a (make_intconst Int.zero))
-                                       (Vint (if Int.eq n Int.zero then Int.zero else Int.one))).
-  { econstructor; eauto with cshm. simpl. unfold Val.cmpu, Val.cmpu_bool.
-    unfold Int.cmpu. destruct (Int.eq n Int.zero); auto. }
+  assert (INT_ZERO: eval_expr ge e le m tid ne (make_intconst Int.zero) EE0 (Vint Int.zero)). 
+  {
+    econstructor. simpl. reflexivity.   
+  }
+
+  assert (DEFAULT: eval_expr ge e le m tid ne (Ebinop (Ocmpu Cne) a (make_intconst Int.zero)) etrc
+                                       (Vint (if Int.eq n Int.zero then Int.zero else Int.one))). 
+  { replace (etrc) with (etrc ++ EE0) by (apply exec_trace_ee0_r).     
+    apply (eval_Ebinop ge e le m tid ne ne etrc EE0 (Ocmpu Cne) a (make_intconst Int.zero) (Vint n) (Vint Int.zero)).
+    eauto. eauto. eauto. eauto with cshm. simpl. unfold Val.cmpu, Val.cmpu_bool. 
+    unfold Int.cmpu. destruct (Int.eq n Int.zero); auto. } 
   assert (CMP: forall ob,
                Val.of_optbool ob = Vint n ->
-               n = (if Int.eq n Int.zero then Int.zero else Int.one)).
+               n = (if Int.eq n Int.zero then Int.zero else Int.one)). 
   { intros. destruct ob; simpl in H0; inv H0. destruct b; inv H2.
     rewrite Int.eq_false. auto. apply Int.one_not_zero.
-    rewrite Int.eq_true. auto. }
-  destruct a; simpl; auto. destruct b; auto.
-- inv H. econstructor; eauto. rewrite H6. decEq. decEq.
-  simpl in H6. inv H6. eauto.
-- inv H. econstructor; eauto. rewrite H6. decEq. decEq.
-  simpl in H6. inv H6. eauto.
-- inv H. econstructor; eauto. rewrite H6. decEq. decEq.
-  simpl in H6. inv H6. eauto.
-- inv H. econstructor; eauto. rewrite H6. decEq. decEq.
-  simpl in H6. inv H6. eauto.
-- inv H. econstructor; eauto. rewrite H6. decEq. decEq.
-  simpl in H6. unfold Val.cmpl in H6.
-  destruct (Val.cmpl_bool c v1 v2) as [[]|]; inv H6; reflexivity.
-- inv H. econstructor; eauto. rewrite H6. decEq. decEq.
-  simpl in H6. unfold Val.cmplu in H6.
-  destruct (Val.cmplu_bool (Mem.valid_pointer m) c v1 v2) as [[]|]; inv H6; reflexivity.
+    rewrite Int.eq_true. auto. } 
+  destruct a; simpl; auto. destruct b; auto. 
+- inv H. econstructor; eauto. rewrite H10. decEq. decEq. 
+  simpl in H10. inv H10. eauto. 
+- inv H. econstructor; eauto. rewrite H10. decEq. decEq.
+  simpl in H10. inv H10. eauto.
+- inv H. econstructor; eauto. rewrite H10. decEq. decEq.
+  simpl in H10. inv H10. eauto.
+- inv H. econstructor; eauto. rewrite H10. decEq. decEq.
+  simpl in H10. inv H10. eauto.
+- inv H. econstructor; eauto. rewrite H10. decEq. decEq.
+  simpl in H10. unfold Val.cmpl in H10.
+  destruct (Val.cmpl_bool c v1 v2) as [[]|]; inv H10; reflexivity.
+- inv H. econstructor; eauto. rewrite H10. decEq. decEq.
+  simpl in H10. unfold Val.cmplu in H10.
+  destruct (Val.cmplu_bool (Mem.valid_pointer m) c v1 v2) as [[]|]; inv H10; reflexivity.
 Qed.
 
 Lemma make_cmpu_ne_zero_correct_ptr:
-  forall e le m a b i,
-  eval_expr ge e le m a (Vptr b i) ->
+  forall tid ne etrc e le m a b i,
+  eval_expr ge e le m tid ne a etrc (Vptr b i) ->
   Archi.ptr64 = false ->
   Mem.weak_valid_pointer m b (Ptrofs.unsigned i) = true ->
-  eval_expr ge e le m (make_cmpu_ne_zero a) Vone.
+  eval_expr ge e le m tid ne (make_cmpu_ne_zero a) etrc Vone.
 Proof.
   intros.
-  assert (DEFAULT: eval_expr ge e le m (Ebinop (Ocmpu Cne) a (make_intconst Int.zero)) Vone).
-  { econstructor; eauto with cshm. simpl. unfold Val.cmpu, Val.cmpu_bool.
-    unfold Mem.weak_valid_pointer in H1. rewrite H0, H1.
-    rewrite Int.eq_true; auto. }
+  assert (INT_ZERO: eval_expr ge e le m tid ne (make_intconst Int.zero) EE0 (Vint Int.zero)). 
+  {
+    econstructor. simpl. reflexivity.   
+  } 
+  assert (DEFAULT: eval_expr ge e le m tid ne (Ebinop (Ocmpu Cne) a (make_intconst Int.zero)) etrc Vone). 
+  { replace (etrc) with (etrc ++ EE0) by (apply exec_trace_ee0_r).   
+    apply (eval_Ebinop ge e le m tid ne ne etrc EE0 (Ocmpu Cne) a (make_intconst Int.zero) (Vptr b i) (Vint Int.zero) (Vone)). 
+    eauto. eauto. eauto. eauto with cshm. simpl. unfold Val.cmpu, Val.cmpu_bool. 
+    unfold Mem.weak_valid_pointer in H1. rewrite H0, H1. 
+    rewrite Int.eq_true; auto. } 
   assert (OF_OPTBOOL: forall ob, Some (Val.of_optbool ob) <> Some (Vptr b i)).
   { intros. destruct ob as [[]|]; discriminate. }
   assert (OF_BOOL: forall ob, option_map Val.of_bool ob <> Some (Vptr b i)).
@@ -327,10 +341,10 @@ Proof.
 Qed.
 
 Lemma make_cast_int_correct:
-  forall e le m a n sz si,
-  eval_expr ge e le m a (Vint n) ->
-  eval_expr ge e le m (make_cast_int a sz si) (Vint (cast_int_int sz si n)).
-Proof.
+  forall tid ne etrc e le m a n sz si,
+  eval_expr ge e le m tid ne a etrc (Vint n) ->
+  eval_expr ge e le m tid ne (make_cast_int a sz si) etrc (Vint (cast_int_int sz si n)). 
+Proof. 
   intros. unfold make_cast_int, cast_int_int.
   destruct sz.
   destruct si; eauto with cshm.
@@ -340,9 +354,9 @@ Proof.
 Qed.
 
 Lemma make_longofint_correct:
-  forall e le m a n si,
-  eval_expr ge e le m a (Vint n) ->
-  eval_expr ge e le m (make_longofint a si) (Vlong (cast_int_long si n)).
+  forall tid ne etrc e le m a n si,
+  eval_expr ge e le m tid ne a etrc (Vint n) ->
+  eval_expr ge e le m tid ne (make_longofint a si) etrc (Vlong (cast_int_long si n)).
 Proof.
   intros. unfold make_longofint, cast_int_long. destruct si; eauto with cshm.
 Qed.
@@ -359,11 +373,11 @@ Ltac InvEval :=
   end.
 
 Lemma make_cast_correct:
-  forall e le m a b v ty1 ty2 v',
+  forall tid ne etrc e le m a b v ty1 ty2 v',
   make_cast ty1 ty2 a = OK b ->
-  eval_expr ge e le m a v ->
+  eval_expr ge e le m tid ne a etrc v ->
   sem_cast v ty1 ty2 m = Some v' ->
-  eval_expr ge e le m b v'.
+  eval_expr ge e le m tid ne b etrc v'.
 Proof.
   intros. unfold make_cast, sem_cast in *;
   destruct (classify_cast ty1 ty2); inv H; destruct v; InvEval; eauto with cshm.
@@ -392,21 +406,52 @@ Proof.
 - (* pointer (32 bits) -> bool *)
   eapply make_cmpu_ne_zero_correct_ptr; eauto.
 - (* long -> bool *)
-  econstructor; eauto with cshm.
-  simpl. unfold Val.cmplu, Val.cmplu_bool, Int64.cmpu.
-  destruct (Int64.eq i Int64.zero); auto.
+  assert (LONG_ZERO: eval_expr ge e le m tid ne (make_longconst Int64.zero) EE0 (Vlong Int64.zero)). 
+  {
+    econstructor. simpl. reflexivity.   
+  } 
+  assert (DEFAULT: eval_expr ge e le m tid ne (Ebinop (Ocmplu Cne) a (make_longconst Int64.zero)) etrc
+                                       (Vint (if Int64.eq i Int64.zero then Int.zero else Int.one))). 
+  { replace (etrc) with (etrc ++ EE0) by (apply exec_trace_ee0_r).      
+    apply (eval_Ebinop ge e le m tid ne ne etrc EE0 (Ocmplu Cne) a (make_longconst Int64.zero) (Vlong i) (Vlong Int64.zero)). 
+    eauto. eauto. eauto. simpl. unfold Val.cmplu, Val.cmplu_bool.  simpl.  
+    unfold Val.of_bool. destruct (Int64.eq i Int64.zero); auto. }
+  eauto.  
 - (* pointer (64 bits) -> bool *)
-  econstructor; eauto with cshm.
-  simpl. unfold Val.cmplu, Val.cmplu_bool. unfold Mem.weak_valid_pointer in Heqb1.
-  rewrite Heqb0, Heqb1. rewrite Int64.eq_true. reflexivity.
+  assert (LONG_ZERO: eval_expr ge e le m tid ne (make_longconst Int64.zero) EE0 (Vlong Int64.zero)). 
+  {
+    econstructor. simpl. reflexivity.   
+  } 
+  assert (DEFAULT: eval_expr ge e le m tid ne (Ebinop (Ocmplu Cne) a (make_longconst Int64.zero)) etrc Vone).  
+  { replace (etrc) with (etrc ++ EE0) by (apply exec_trace_ee0_r).      
+    apply (eval_Ebinop ge e le m tid ne ne etrc EE0 (Ocmplu Cne) a (make_longconst Int64.zero) (Vptr b i) (Vlong Int64.zero)).   
+    eauto. eauto. eauto. simpl. unfold Val.cmplu. unfold Val.cmplu_bool.   
+    unfold Mem.weak_valid_pointer in Heqb1. rewrite Heqb0, Heqb1. rewrite Int64.eq_true. reflexivity.  }
+    eauto.     
 - (* float -> bool *)
-  econstructor; eauto with cshm.
-  simpl. unfold Val.cmpf, Val.cmpf_bool. rewrite Float.cmp_ne_eq.
-  destruct (Float.cmp Ceq f Float.zero); auto.
+  assert (FLOAT_ZERO: eval_expr ge e le m tid ne (make_floatconst Float.zero) EE0 (Vfloat Float.zero)).   
+  {
+    econstructor. simpl. reflexivity.   
+  } 
+  assert (DEFAULT: eval_expr ge e le m tid ne (Ebinop (Ocmpf Cne) a (make_floatconst Float.zero)) etrc 
+   (Vint (if Float.cmp Ceq f Float.zero then Int.zero else Int.one))).   
+  { replace (etrc) with (etrc ++ EE0) by (apply exec_trace_ee0_r).      
+    apply (eval_Ebinop ge e le m tid ne ne etrc EE0 (Ocmpf Cne) a (make_floatconst Float.zero) (Vfloat f) (Vfloat Float.zero) (Vint (if Float.cmp Ceq f Float.zero then Int.zero else Int.one))).   
+    eauto. eauto. eauto. simpl. unfold Val.cmpf. unfold Val.cmpf_bool. rewrite Float.cmp_ne_eq. 
+    destruct (Float.cmp Ceq f Float.zero); auto.      }
+    eauto. 
 - (* single -> bool *)
-  econstructor; eauto with cshm.
-  simpl. unfold Val.cmpfs, Val.cmpfs_bool. rewrite Float32.cmp_ne_eq.
-  destruct (Float32.cmp Ceq f Float32.zero); auto.
+  assert (SINGLE_ZERO: eval_expr ge e le m tid ne (make_singleconst Float32.zero) EE0 (Vsingle Float32.zero)).   
+  {
+    econstructor. simpl. reflexivity.   
+  } 
+  assert (DEFAULT: eval_expr ge e le m tid ne (Ebinop (Ocmpfs Cne) a (make_singleconst Float32.zero)) etrc 
+   (Vint (if Float32.cmp Ceq f Float32.zero then Int.zero else Int.one))).   
+  { replace (etrc) with (etrc ++ EE0) by (apply exec_trace_ee0_r).      
+    apply (eval_Ebinop ge e le m tid ne ne etrc EE0 (Ocmpfs Cne) a (make_singleconst Float32.zero) (Vsingle f) (Vsingle Float32.zero) (Vint (if Float32.cmp Ceq f Float32.zero then Int.zero else Int.one))).   
+    eauto. eauto. eauto. simpl. unfold Val.cmpfs. unfold Val.cmpfs_bool. rewrite Float32.cmp_ne_eq. 
+    destruct (Float32.cmp Ceq f Float32.zero); auto.      }
+    eauto. 
 - (* struct *)
   destruct (ident_eq id1 id2); inv H1; auto.
 - (* union *)
@@ -414,11 +459,11 @@ Proof.
 Qed.
 
 Lemma make_boolean_correct:
- forall e le m a v ty b,
-  eval_expr ge e le m a v ->
+ forall tid ne etrc e le m a v ty b,
+  eval_expr ge e le m tid ne a etrc v ->
   bool_val v ty m = Some b ->
   exists vb,
-    eval_expr ge e le m (make_boolean a ty) vb
+    eval_expr ge e le m tid ne (make_boolean a ty) etrc vb
     /\ Val.bool_of_val vb b.
 Proof.
   intros. unfold make_boolean. unfold bool_val in H0.
@@ -429,41 +474,75 @@ Proof.
 - (* ptr 32 bits *)
   exists Vone; split. eapply make_cmpu_ne_zero_correct_ptr; eauto. constructor.
 - (* long *)
-  econstructor; split. econstructor; eauto with cshm. simpl. unfold Val.cmplu. simpl. eauto.
-  destruct (Int64.eq i Int64.zero); simpl; constructor.
+  assert (LONG_ZERO: eval_expr ge e le m tid ne (make_longconst Int64.zero) EE0 (Vlong Int64.zero)). 
+  {
+    econstructor. simpl. reflexivity.   
+  } 
+  assert (DEFAULT: eval_expr ge e le m tid ne (Ebinop (Ocmplu Cne) a (make_longconst Int64.zero)) etrc
+                                       (Vint (if Int64.eq i Int64.zero then Int.zero else Int.one))). 
+  { replace (etrc) with (etrc ++ EE0) by (apply exec_trace_ee0_r).      
+    apply (eval_Ebinop ge e le m tid ne ne etrc EE0 (Ocmplu Cne) a (make_longconst Int64.zero) (Vlong i) (Vlong Int64.zero)). 
+    eauto. eauto. eauto. simpl. unfold Val.cmplu, Val.cmplu_bool.  simpl.  
+    unfold Val.of_bool. destruct (Int64.eq i Int64.zero); auto. }
+  exists (Vint (if Int64.eq i Int64.zero then Int.zero else Int.one)). split. eauto. 
+  destruct (Int64.eq i Int64.zero); simpl; econstructor.  
 - (* ptr 64 bits *)
-  exists Vone; split.
-  econstructor; eauto with cshm. simpl. unfold Val.cmplu, Val.cmplu_bool.
-  unfold Mem.weak_valid_pointer in Heqb0. rewrite Heqb0, Heqb1, Int64.eq_true. reflexivity.
-  constructor.
+  assert (LONG_ZERO: eval_expr ge e le m tid ne (make_longconst Int64.zero) EE0 (Vlong Int64.zero)). 
+  {
+    econstructor. simpl. reflexivity.   
+  } 
+  assert (DEFAULT: eval_expr ge e le m tid ne (Ebinop (Ocmplu Cne) a (make_longconst Int64.zero)) etrc Vone).  
+  { replace (etrc) with (etrc ++ EE0) by (apply exec_trace_ee0_r).      
+    apply (eval_Ebinop ge e le m tid ne ne etrc EE0 (Ocmplu Cne) a (make_longconst Int64.zero) (Vptr b0 i) (Vlong Int64.zero)).   
+    eauto. eauto. eauto. simpl. unfold Val.cmplu. unfold Val.cmplu_bool.   
+    unfold Mem.weak_valid_pointer in Heqb0. rewrite Heqb1, Heqb0. rewrite Int64.eq_true. reflexivity.  }
+  exists Vone. split. eauto. econstructor.   
 - (* float *)
-  econstructor; split. econstructor; eauto with cshm. simpl. eauto.
-  unfold Val.cmpf, Val.cmpf_bool. simpl. rewrite <- Float.cmp_ne_eq.
-  destruct (Float.cmp Cne f Float.zero); constructor.
+  assert (FLOAT_ZERO: eval_expr ge e le m tid ne (make_floatconst Float.zero) EE0 (Vfloat Float.zero)).   
+  {
+    econstructor. simpl. reflexivity.   
+  } 
+  assert (DEFAULT: eval_expr ge e le m tid ne (Ebinop (Ocmpf Cne) a (make_floatconst Float.zero)) etrc 
+   (Vint (if Float.cmp Ceq f Float.zero then Int.zero else Int.one))).   
+  { replace (etrc) with (etrc ++ EE0) by (apply exec_trace_ee0_r).      
+    apply (eval_Ebinop ge e le m tid ne ne etrc EE0 (Ocmpf Cne) a (make_floatconst Float.zero) (Vfloat f) (Vfloat Float.zero) (Vint (if Float.cmp Ceq f Float.zero then Int.zero else Int.one))).   
+    eauto. eauto. eauto. simpl. unfold Val.cmpf. unfold Val.cmpf_bool. rewrite Float.cmp_ne_eq. 
+    destruct (Float.cmp Ceq f Float.zero); auto. }
+  exists (Vint (if Float.cmp Ceq f Float.zero then Int.zero else Int.one)). 
+  split. eauto. destruct (Float.cmp Ceq f); econstructor.     
 - (* single *)
-  econstructor; split. econstructor; eauto with cshm. simpl. eauto.
-  unfold Val.cmpfs, Val.cmpfs_bool. simpl. rewrite <- Float32.cmp_ne_eq.
-  destruct (Float32.cmp Cne f Float32.zero); constructor.
+  assert (SINGLE_ZERO: eval_expr ge e le m tid ne (make_singleconst Float32.zero) EE0 (Vsingle Float32.zero)).   
+  {
+    econstructor. simpl. reflexivity.   
+  } 
+  assert (DEFAULT: eval_expr ge e le m tid ne (Ebinop (Ocmpfs Cne) a (make_singleconst Float32.zero)) etrc 
+   (Vint (if Float32.cmp Ceq f Float32.zero then Int.zero else Int.one))).   
+  { replace (etrc) with (etrc ++ EE0) by (apply exec_trace_ee0_r).      
+    apply (eval_Ebinop ge e le m tid ne ne etrc EE0 (Ocmpfs Cne) a (make_singleconst Float32.zero) (Vsingle f) (Vsingle Float32.zero) (Vint (if Float32.cmp Ceq f Float32.zero then Int.zero else Int.one))).   
+    eauto. eauto. eauto. simpl. unfold Val.cmpfs. unfold Val.cmpfs_bool. rewrite Float32.cmp_ne_eq. 
+    destruct (Float32.cmp Ceq f Float32.zero); auto. }
+  exists  (Vint (if Float32.cmp Ceq f Float32.zero then Int.zero else Int.one)). 
+  split. eauto. destruct (Float32.cmp Ceq f Float32.zero); econstructor.    
 Qed.
 
 Lemma make_neg_correct:
-  forall a tya c va v e le m,
+  forall tid ne etrc a tya c va v e le m,
   sem_neg va tya = Some v ->
   make_neg a tya = OK c ->
-  eval_expr ge e le m a va ->
-  eval_expr ge e le m c v.
+  eval_expr ge e le m tid ne a etrc va ->
+  eval_expr ge e le m tid ne c etrc v. 
 Proof.
   unfold sem_neg, make_neg; intros until m; intros SEM MAKE EV1;
   destruct (classify_neg tya); inv MAKE; destruct va; inv SEM; eauto with cshm.
 Qed.
 
 Lemma make_absfloat_correct:
-  forall a tya c va v e le m,
+  forall tid ne etrc a tya c va v e le m,
   sem_absfloat va tya = Some v ->
   make_absfloat a tya = OK c ->
-  eval_expr ge e le m a va ->
-  eval_expr ge e le m c v.
-Proof.
+  eval_expr ge e le m tid ne a etrc va ->
+  eval_expr ge e le m tid ne c etrc v. 
+Proof. 
   unfold sem_absfloat, make_absfloat; intros until m; intros SEM MAKE EV1;
   destruct (classify_neg tya); inv MAKE; destruct va; inv SEM; eauto with cshm.
   unfold make_floatoflong, cast_long_float. destruct s.
@@ -472,38 +551,59 @@ Proof.
 Qed.
 
 Lemma make_notbool_correct:
-  forall a tya c va v e le m,
+  forall tid ne etrc a tya c va v e le m,
   sem_notbool va tya m = Some v ->
   make_notbool a tya = OK c ->
-  eval_expr ge e le m a va ->
-  eval_expr ge e le m c v.
+  eval_expr ge e le m tid ne a etrc va ->
+  eval_expr ge e le m tid ne c etrc v.
 Proof.
   unfold sem_notbool, bool_val, make_notbool; intros until m; intros SEM MAKE EV1.
   destruct (classify_bool tya); inv MAKE; destruct va; simpl in SEM; InvEval.
-- econstructor; eauto with cshm. simpl. unfold Val.cmpu, Val.cmpu_bool, Int.cmpu.
-  destruct (Int.eq i Int.zero); auto.
-- destruct Archi.ptr64 eqn:SF; inv SEM.
+- assert (INT_ZERO: eval_expr ge e le m tid ne (make_intconst Int.zero) EE0 (Vint Int.zero)). 
+  {
+    econstructor. simpl. reflexivity.   
+  } 
+  assert (DEFAULT: eval_expr ge e le m tid ne (Ebinop (Ocmpu Ceq) a (make_intconst Int.zero)) etrc
+                                       (Val.of_bool (negb (negb (Int.eq i Int.zero))))). 
+  { replace (etrc) with (etrc ++ EE0) by (apply exec_trace_ee0_r).     
+    apply (eval_Ebinop ge e le m tid ne ne etrc EE0 (Ocmpu Ceq) a (make_intconst Int.zero) (Vint i) (Vint Int.zero)).
+    eauto. eauto. eauto. eauto with cshm. simpl. unfold Val.cmpu, Val.cmpu_bool. 
+    unfold Int.cmpu. destruct (Int.eq i Int.zero); auto. } 
+    eauto.  
+- destruct Archi.ptr64 eqn:SF; inv SEM. 
   destruct (Mem.weak_valid_pointer m b (Ptrofs.unsigned i)) eqn:V; simpl in H0; inv H0.
-  econstructor; eauto with cshm. simpl. unfold Val.cmpu, Val.cmpu_bool.
-  unfold Mem.weak_valid_pointer in V. rewrite SF, V, Int.eq_true. auto.
-- econstructor; eauto with cshm. simpl. unfold Val.cmplu, Val.cmplu_bool, Int64.cmpu.
-  destruct (Int64.eq i Int64.zero); auto.
-- destruct Archi.ptr64 eqn:SF; inv SEM.
-  destruct (Mem.weak_valid_pointer m b (Ptrofs.unsigned i)) eqn:V; simpl in H0; inv H0.
-  econstructor; eauto with cshm. simpl. unfold Val.cmplu, Val.cmplu_bool.
-  unfold Mem.weak_valid_pointer in V. rewrite SF, V, Int64.eq_true. auto.
-- econstructor; eauto with cshm. simpl. unfold Val.cmpf, Val.cmpf_bool.
-  destruct (Float.cmp Ceq f Float.zero); auto.
-- econstructor; eauto with cshm. simpl. unfold Val.cmpfs, Val.cmpfs_bool.
+  assert (INT_ZERO: eval_expr ge e le m tid ne (make_intconst Int.zero) EE0 (Vint Int.zero)). 
+  {
+    econstructor. simpl. reflexivity.   
+  } 
+  assert (DEFAULT: eval_expr ge e le m tid ne (Ebinop (Ocmpu Ceq) a (make_intconst Int.zero)) etrc Vfalse).  
+  { replace (etrc) with (etrc ++ EE0) by (apply exec_trace_ee0_r). 
+    econstructor; eauto.   
+    eauto. eauto. eauto. simpl. unfold Val.cmpu, Val.cmpu_bool. unfold Mem.weak_valid_pointer in V. rewrite SF, V, Int.eq_true.  
+    eauto. } 
+  eauto.  
+- replace (etrc) with (etrc ++ EE0) by (apply exec_trace_ee0_r). econstructor; eauto with cshm. simpl. unfold Val.cmplu, Val.cmplu_bool, Int64.cmpu.
+  destruct (Int64.eq i Int64.zero); auto. 
+- 
+  destruct Archi.ptr64 eqn:SF; inv SEM. 
+  destruct (Mem.weak_valid_pointer m b (Ptrofs.unsigned i)) eqn:V; simpl in H0; inv H0.  
+  replace (etrc) with (etrc ++ EE0) by (apply exec_trace_ee0_r). econstructor; eauto with cshm. simpl.    
+  unfold Val.cmplu, Val.cmplu_bool. 
+  unfold Mem.weak_valid_pointer in V. rewrite SF, V, Int64.eq_true. auto. 
+- replace (etrc) with (etrc ++ EE0) by (apply exec_trace_ee0_r). 
+  econstructor; eauto with cshm. simpl. unfold Val.cmpf, Val.cmpf_bool.
+  destruct (Float.cmp Ceq f Float.zero); auto. 
+- replace (etrc) with (etrc ++ EE0) by (apply exec_trace_ee0_r).
+  econstructor; eauto with cshm. simpl. unfold Val.cmpfs, Val.cmpfs_bool.
   destruct (Float32.cmp Ceq f Float32.zero); auto.
 Qed.
 
 Lemma make_notint_correct:
-  forall a tya c va v e le m,
+  forall tid ne etrc a tya c va v e le m,
   sem_notint va tya = Some v ->
   make_notint a tya = OK c ->
-  eval_expr ge e le m a va ->
-  eval_expr ge e le m c v.
+  eval_expr ge e le m tid ne a etrc va ->
+  eval_expr ge e le m tid ne c etrc v.
 Proof.
   unfold sem_notint, make_notint; intros until m; intros SEM MAKE EV1;
   destruct (classify_notint tya); inv MAKE; destruct va; inv SEM; eauto with cshm.
@@ -512,22 +612,25 @@ Qed.
 Definition binary_constructor_correct
     (make: expr -> type -> expr -> type -> res expr)
     (sem: val -> type -> val -> type -> mem -> option val): Prop :=
-  forall a tya b tyb c va vb v e le m,
+  forall tid ne1 ne2 etrc1 etrc2 a tya b tyb c va vb v e le m,
   sem va tya vb tyb m = Some v ->
   make a tya b tyb = OK c ->
-  eval_expr ge e le m a va ->
-  eval_expr ge e le m b vb ->
-  eval_expr ge e le m c v.
+   
+  eval_expr ge e le m tid ne1 a etrc1 va ->
+  eval_expr ge e le m tid ne2 b etrc2 vb ->
+  ((ne1 <= ne2)%nat -> eval_expr ge e le m tid ne2 c (etrc1 ++ etrc2) v) \/ 
+  ((ne2 <= ne1)%nat -> eval_expr ge e le m tid ne1 c (etrc2 ++ etrc1) v). 
 
 Definition shift_constructor_correct
     (make: expr -> type -> expr -> type -> res expr)
     (sem: val -> type -> val -> type -> option val): Prop :=
-  forall a tya b tyb c va vb v e le m,
+  forall tid ne1 ne2 etrc1 etrc2 a tya b tyb c va vb v e le m,
   sem va tya vb tyb = Some v ->
   make a tya b tyb = OK c ->
-  eval_expr ge e le m a va ->
-  eval_expr ge e le m b vb ->
-  eval_expr ge e le m c v.
+  (ne1 <= ne2)%nat -> 
+  eval_expr ge e le m tid ne1 a etrc1 va ->
+  eval_expr ge e le m tid ne2 b etrc2 vb ->
+  eval_expr ge e le m tid ne2 c (etrc1 ++ etrc2) v.
 
 Section MAKE_BIN.
 
@@ -554,19 +657,19 @@ Lemma make_binarith_correct:
   binary_constructor_correct
     (make_binarith iop iopu fop sop lop lopu)
     (sem_binarith sem_int sem_long sem_float sem_single).
-Proof.
+Proof. 
   red; unfold make_binarith, sem_binarith;
-  intros until m; intros SEM MAKE EV1 EV2.
+  intros until m; intros SEM MAKE EV1 EV2.  
   set (cls := classify_binarith tya tyb) in *.
-  set (ty := binarith_type cls) in *.
+  set (ty := binarith_type cls) in *. 
   monadInv MAKE.
   destruct (sem_cast va tya ty m) as [va'|] eqn:Ca; try discriminate.
   destruct (sem_cast vb tyb ty m) as [vb'|] eqn:Cb; try discriminate.
-  exploit make_cast_correct. eexact EQ. eauto. eauto. intros EV1'.
+  exploit make_cast_correct. eexact EQ. eauto. eauto. intros EV1'. 
   exploit make_cast_correct. eexact EQ1. eauto. eauto. intros EV2'.
-  destruct cls; inv EQ2; destruct va'; try discriminate; destruct vb'; try discriminate.
-- destruct s; inv H0; econstructor; eauto with cshm.
-  rewrite iop_ok; auto. rewrite iopu_ok; auto.
+  destruct cls; inv EQ2; destruct va'; try discriminate; destruct vb'; try discriminate; left.  
+- destruct s; inv H0; econstructor; eauto with cshm. 
+  rewrite iop_ok; auto. rewrite iopu_ok; auto. 
 - destruct s; inv H0; econstructor; eauto with cshm.
   rewrite lop_ok; auto. rewrite lopu_ok; auto.
 - erewrite <- fop_ok in SEM; eauto with cshm.
@@ -587,7 +690,7 @@ Proof.
   destruct (sem_cast vb tyb ty m) as [vb'|] eqn:Cb; try discriminate.
   exploit make_cast_correct. eexact EQ. eauto. eauto. intros EV1'.
   exploit make_cast_correct. eexact EQ1. eauto. eauto. intros EV2'.
-  destruct cls; inv EQ2; destruct va'; try discriminate; destruct vb'; try discriminate.
+  destruct cls; inv EQ2; destruct va'; try discriminate; destruct vb'; try discriminate; left. 
 - destruct s; inv H0; econstructor; eauto with cshm.
   rewrite iop_ok; auto. rewrite iopu_ok; auto.
 - destruct s; inv H0; econstructor; eauto with cshm.
@@ -600,68 +703,97 @@ Hint Extern 2 (@eq (option val) _ _) => (simpl; reflexivity) : cshm.
 
 Lemma make_add_correct: binary_constructor_correct (make_add cunit.(prog_comp_env)) (sem_add prog.(prog_comp_env)).
 Proof.
-  assert (A: forall ty si a b c e le m va vb v,
+  assert (A: forall tid ne1 ne2 etrc1 etrc2 ty si a b c e le m va vb v,
              make_add_ptr_int cunit.(prog_comp_env) ty si a b = OK c ->
-             eval_expr ge e le m a va -> eval_expr ge e le m b vb ->
+             (ne1 <= ne2)%nat -> 
+             eval_expr ge e le m tid ne1 a etrc1 va -> 
+             eval_expr ge e le m tid ne2 b etrc2 vb ->
              sem_add_ptr_int (prog_comp_env prog) ty si va vb = Some v ->
-             eval_expr ge e le m c v).
-  { unfold make_add_ptr_int, sem_add_ptr_int; intros until v; intros MAKE EV1 EV2 SEM; monadInv MAKE.
+             eval_expr ge e le m tid ne2 c (etrc1 ++ etrc2) v). 
+  { unfold make_add_ptr_int, sem_add_ptr_int; intros until v; intros MAKE NE EV1 EV2 SEM; monadInv MAKE.  
     destruct Archi.ptr64 eqn:SF; inv EQ0; rewrite (transl_sizeof _ _ _ _ LINK EQ).
-  - destruct va; InvEval; destruct vb; inv SEM.
-  + eauto with cshm.
+  - destruct va; InvEval; destruct vb; inv SEM. 
+  + econstructor. eauto with cshm. 
+    assert (DEFAULT:eval_expr ge e le m tid ne2
+      (Ebinop Omull (make_longconst (Int64.repr (Ctypes.sizeof (prog_comp_env prog) ty))) (make_longofint b si))
+      etrc2 (Vlong (Int64.mul (Int64.repr (Ctypes.sizeof (prog_comp_env prog) ty)) (cast_int_long si i0)))). 
+    {
+      replace (etrc2) with (EE0 ++ etrc2) by (apply exec_trace_ee0_l). econstructor; eauto with cshm.    
+    }  
+    eauto with cshm. apply NE. simpl. reflexivity.         
   + econstructor; eauto with cshm.
-    simpl. rewrite SF. f_equal. f_equal. f_equal.
-    assert (Ptrofs.agree64 (ptrofs_of_int si i0) (cast_int_long si i0)).
+    assert (DEFAULT:eval_expr ge e le m tid ne2
+      (Ebinop Omull (make_longconst (Int64.repr (Ctypes.sizeof (prog_comp_env prog) ty))) (make_longofint b si))
+      etrc2 (Vlong (Int64.mul (Int64.repr (Ctypes.sizeof (prog_comp_env prog) ty)) (cast_int_long si i0)))). 
+    {
+      replace (etrc2) with (EE0 ++ etrc2) by (apply exec_trace_ee0_l). econstructor; eauto with cshm.    
+    }  
+    eauto with cshm. 
+    simpl. rewrite SF. f_equal. f_equal. f_equal. 
+    assert (Ptrofs.agree64 (ptrofs_of_int si i0) (cast_int_long si i0)). 
     { destruct si; simpl; apply Ptrofs.agree64_repr; auto. }
-    auto with ptrofs.
-  - destruct va; InvEval; destruct vb; inv SEM.
-  + eauto with cshm.
-  + econstructor; eauto with cshm.
-    simpl. rewrite SF. f_equal. f_equal. f_equal.
+    auto with ptrofs. 
+  - destruct va; InvEval; destruct vb; inv SEM. 
+  + econstructor. eauto with cshm.
+    assert (DEFAULT:eval_expr ge e le m tid ne2
+      (Ebinop Omul (make_intconst (Int.repr (Ctypes.sizeof (prog_comp_env prog) ty))) b)
+      etrc2 (Vint (Int.mul (Int.repr (Ctypes.sizeof (prog_comp_env prog) ty)) i0))).  
+    {
+      replace (etrc2) with (EE0 ++ etrc2) by (apply exec_trace_ee0_l). econstructor; eauto with cshm.    
+    }  
+    eauto with cshm. apply NE. 
+    simpl. reflexivity.     
+  + replace (etrc2) with (EE0 ++ etrc2) by (apply exec_trace_ee0_l). econstructor; eauto with cshm. 
+    simpl. rewrite SF. f_equal. f_equal. f_equal. 
     assert (Ptrofs.agree32 (ptrofs_of_int si i0) i0) by (destruct si; simpl; auto with ptrofs).
     auto with ptrofs.
   }
-  assert (B: forall ty a b c e le m va vb v,
+  assert (B: forall tid ne1 ne2 etrc1 etrc2 ty a b c e le m va vb v,
              make_add_ptr_long cunit.(prog_comp_env) ty a b = OK c ->
-             eval_expr ge e le m a va -> eval_expr ge e le m b vb ->
+             (ne1 <= ne2)%nat -> 
+             eval_expr ge e le m tid ne1 a etrc1 va -> 
+             eval_expr ge e le m tid ne2 b etrc2 vb ->
              sem_add_ptr_long (prog_comp_env prog) ty va vb = Some v ->
-             eval_expr ge e le m c v).
-  { unfold make_add_ptr_long, sem_add_ptr_long; intros until v; intros MAKE EV1 EV2 SEM; monadInv MAKE.
-    destruct Archi.ptr64 eqn:SF; inv EQ0; rewrite (transl_sizeof _ _ _ _ LINK EQ).
-  - destruct va; InvEval; destruct vb; inv SEM.
-  + eauto with cshm.
-  + econstructor; eauto with cshm.
-    simpl. rewrite SF. f_equal. f_equal. f_equal. auto with ptrofs.
-  - destruct va; InvEval; destruct vb; inv SEM.
-  + eauto with cshm.
-  + econstructor; eauto with cshm.
-    simpl. rewrite SF. f_equal. f_equal. f_equal.
+             eval_expr ge e le m tid ne2 c (etrc1 ++ etrc2) v). 
+  { unfold make_add_ptr_long, sem_add_ptr_long; intros until v; intros MAKE NE EV1 EV2 SEM; monadInv MAKE. 
+    destruct Archi.ptr64 eqn:SF; inv EQ0; rewrite (transl_sizeof _ _ _ _ LINK EQ). 
+  - destruct va; InvEval; destruct vb; inv SEM. 
+  + replace (etrc2) with (EE0 ++ etrc2) by (apply exec_trace_ee0_l). 
+    econstructor.  eauto with cshm.
+    econstructor; eauto with cshm. apply NE. simpl. reflexivity.      
+  + replace (etrc2) with (EE0 ++ etrc2) by (apply exec_trace_ee0_l). econstructor; eauto with cshm.  
+    simpl. rewrite SF. f_equal. f_equal. f_equal. auto with ptrofs.  
+  - destruct va; InvEval; destruct vb; inv SEM. 
+  + replace (etrc2) with (EE0 ++ etrc2) by (apply exec_trace_ee0_l). eauto with cshm. 
+  + replace (etrc2) with (EE0 ++ etrc2) by (apply exec_trace_ee0_l). econstructor; eauto with cshm. 
+    simpl. rewrite SF. f_equal. f_equal. f_equal. 
     assert (Ptrofs.agree32 (Ptrofs.of_int64 i0) (Int64.loword i0)) by (apply Ptrofs.agree32_repr; auto).
     auto with ptrofs.
-  }
-  red; unfold make_add, sem_add;
-  intros until m; intros SEM MAKE EV1 EV2;
-  destruct (classify_add tya tyb); eauto.
-- eapply make_binarith_correct; eauto; intros; auto.
+  } 
+  red; unfold make_add, sem_add; 
+  intros until m. intros SEM MAKE EV1 EV2;  
+  destruct (classify_add tya tyb); eauto.   
+  eapply make_binarith_correct; eauto; intros; auto. 
 Qed.
 
 Lemma make_sub_correct: binary_constructor_correct (make_sub cunit.(prog_comp_env)) (sem_sub prog.(prog_comp_env)).
-Proof.
+Proof. 
   red; unfold make_sub, sem_sub;
   intros until m; intros SEM MAKE EV1 EV2;
-  destruct (classify_sub tya tyb); try (monadInv MAKE).
-- destruct Archi.ptr64 eqn:SF; inv EQ0; rewrite (transl_sizeof _ _ _ _ LINK EQ).
-+ destruct va; InvEval; destruct vb; inv SEM; eauto with cshm.
-  econstructor; eauto with cshm.
-  simpl. rewrite SF. apply f_equal. apply f_equal. apply f_equal.
+  destruct (classify_sub tya tyb); try (monadInv MAKE).  
+- left; intros NE. destruct Archi.ptr64 eqn:SF; inv EQ0; rewrite (transl_sizeof _ _ _ _ LINK EQ). 
++ destruct va; InvEval; destruct vb; inv SEM; replace (etrc2) with (EE0 ++ etrc2) by (apply exec_trace_ee0_l); 
+  econstructor; eauto with cshm. 
+  simpl. rewrite SF. apply f_equal. apply f_equal. apply f_equal. 
   assert (Ptrofs.agree64 (ptrofs_of_int si i0) (cast_int_long si i0)).
   { destruct si; simpl; apply Ptrofs.agree64_repr; auto. }
-  auto with ptrofs.
-+ destruct va; InvEval; destruct vb; inv SEM; eauto with cshm.
-  econstructor; eauto with cshm. simpl. rewrite SF. apply f_equal. apply f_equal. apply f_equal.
+  auto with ptrofs. 
++ destruct va; InvEval; destruct vb; inv SEM; replace (etrc2) with (EE0 ++ etrc2) by (apply exec_trace_ee0_l); 
+  econstructor; eauto with cshm. 
+  eauto with cshm. simpl. rewrite SF. apply f_equal. apply f_equal. apply f_equal. 
   assert (Ptrofs.agree32 (ptrofs_of_int si i0) i0) by (destruct si; simpl; auto with ptrofs).
-  auto with ptrofs.
-- rewrite (transl_sizeof _ _ _ _ LINK EQ) in EQ0. clear EQ.
+  auto with ptrofs. 
+-  left; intros NE. rewrite (transl_sizeof _ _ _ _ LINK EQ) in EQ0. clear EQ.
   set (sz := Ctypes.sizeof (prog_comp_env prog) ty) in *.
   destruct va; InvEval; destruct vb; InvEval.
   destruct (eq_block b0 b1); try discriminate.
@@ -669,43 +801,43 @@ Proof.
   destruct (zle sz Ptrofs.max_signed); simpl in SEM; inv SEM.
   assert (E1: Ptrofs.signed (Ptrofs.repr sz) = sz).
   { apply Ptrofs.signed_repr. generalize Ptrofs.min_signed_neg; lia. }
-  destruct Archi.ptr64 eqn:SF; inversion EQ0; clear EQ0; subst c.
-+ assert (E: Int64.signed (Int64.repr sz) = sz).
+  destruct Archi.ptr64 eqn:SF; inversion EQ0; clear EQ0; subst c. 
++ assert (E: Int64.signed (Int64.repr sz) = sz). 
   { apply Int64.signed_repr.
     replace Int64.max_signed with Ptrofs.max_signed.
     generalize Int64.min_signed_neg; lia.
-    unfold Ptrofs.max_signed, Ptrofs.half_modulus; rewrite Ptrofs.modulus_eq64 by auto. reflexivity. }
-  econstructor; eauto with cshm.
-  rewrite SF, dec_eq_true. simpl.
+    unfold Ptrofs.max_signed, Ptrofs.half_modulus; rewrite Ptrofs.modulus_eq64 by auto. reflexivity. } 
+  replace (etrc1 ++ etrc2) with ((etrc1 ++ etrc2) ++ EE0) by (apply exec_trace_ee0_r);  econstructor; eauto with cshm. 
+  rewrite SF, dec_eq_true. simpl. 
   predSpec Int64.eq Int64.eq_spec (Int64.repr sz) Int64.zero.
   rewrite H in E; rewrite Int64.signed_zero in E; extlia.
   predSpec Int64.eq Int64.eq_spec (Int64.repr sz) Int64.mone.
   rewrite H0 in E; rewrite Int64.signed_mone in E; extlia.
   rewrite andb_false_r; simpl. unfold Vptrofs; rewrite SF. apply f_equal.
-  apply f_equal. symmetry. auto with ptrofs.
+  apply f_equal. symmetry. auto with ptrofs. 
 + assert (E: Int.signed (Int.repr sz) = sz).
   { apply Int.signed_repr.
     replace Int.max_signed with Ptrofs.max_signed.
     generalize Int.min_signed_neg; lia.
     unfold Ptrofs.max_signed, Ptrofs.half_modulus, Ptrofs.modulus, Ptrofs.wordsize, Wordsize_Ptrofs.wordsize. rewrite SF. reflexivity.
-  }
-  econstructor; eauto with cshm. rewrite SF, dec_eq_true. simpl.
-  predSpec Int.eq Int.eq_spec (Int.repr sz) Int.zero.
+  } 
+  replace (etrc1 ++ etrc2) with ((etrc1 ++ etrc2) ++ EE0) by (apply exec_trace_ee0_r); econstructor; eauto with cshm. rewrite SF, dec_eq_true. simpl. 
+  predSpec Int.eq Int.eq_spec (Int.repr sz) Int.zero. 
   rewrite H in E; rewrite Int.signed_zero in E; extlia.
   predSpec Int.eq Int.eq_spec (Int.repr sz) Int.mone.
   rewrite H0 in E; rewrite Int.signed_mone in E; extlia.
   rewrite andb_false_r; simpl. unfold Vptrofs; rewrite SF. apply f_equal. apply f_equal.
-  symmetry. auto with ptrofs.
-- destruct Archi.ptr64 eqn:SF; inv EQ0; rewrite (transl_sizeof _ _ _ _ LINK EQ).
-+ destruct va; InvEval; destruct vb; inv SEM; eauto with cshm.
-  econstructor; eauto with cshm.
-  simpl. rewrite SF. apply f_equal. apply f_equal. apply f_equal.
-  auto with ptrofs.
-+ destruct va; InvEval; destruct vb; inv SEM; eauto with cshm.
-  econstructor; eauto with cshm. simpl. rewrite SF. apply f_equal. apply f_equal. apply f_equal.
+  symmetry. auto with ptrofs. 
+-  left; intros NE. destruct Archi.ptr64 eqn:SF; inv EQ0; rewrite (transl_sizeof _ _ _ _ LINK EQ). 
++ destruct va; InvEval; destruct vb; inv SEM; eauto with cshm; 
+  replace (etrc2) with (EE0 ++ etrc2) by (apply exec_trace_ee0_l);  econstructor; eauto with cshm. 
+  simpl. rewrite SF. apply f_equal. apply f_equal. apply f_equal. 
+  auto with ptrofs. 
++ destruct va; InvEval; destruct vb; inv SEM; eauto with cshm;
+  replace (etrc2) with (EE0 ++ etrc2) by (apply exec_trace_ee0_l);  econstructor; eauto with cshm.  simpl. rewrite SF. apply f_equal. apply f_equal. apply f_equal.
   assert (Ptrofs.agree32 (Ptrofs.of_int64 i0) (Int64.loword i0)) by (apply Ptrofs.agree32_repr; auto).
-  auto with ptrofs.
-- eapply make_binarith_correct; eauto; intros; auto.
+  auto with ptrofs. 
+- eapply make_binarith_correct; eauto; intros; auto. 
 Qed.
 
 Lemma make_mul_correct: binary_constructor_correct make_mul sem_mul.
@@ -821,11 +953,12 @@ Proof.
 Qed.
 
 Lemma make_cmp_ptr_correct:
-  forall cmp e le m a va b vb v,
+  forall tid ne1 ne2 etrc1 etrc2 cmp e le m a va b vb v,
   cmp_ptr m cmp va vb = Some v ->
-  eval_expr ge e le m a va ->
-  eval_expr ge e le m b vb ->
-  eval_expr ge e le m (make_cmp_ptr cmp a b) v.
+  (ne1 <= ne2)%nat -> 
+  eval_expr ge e le m tid ne1 a etrc1 va ->
+  eval_expr ge e le m tid ne2 b etrc2 vb ->
+  eval_expr ge e le m tid ne2 (make_cmp_ptr cmp a b) (etrc1 ++ etrc2) v.
 Proof.
   unfold cmp_ptr, make_cmp_ptr; intros.
   destruct Archi.ptr64.
@@ -835,9 +968,9 @@ Proof.
 Qed.
 
 Remark make_ptrofs_of_int_correct:
-  forall e le m a i si,
-  eval_expr ge e le m a (Vint i) ->
-  eval_expr ge e le m (if Archi.ptr64 then make_longofint a si else a) (Vptrofs (ptrofs_of_int si i)).
+  forall tid ne etrc e le m a i si,
+  eval_expr ge e le m tid ne a etrc (Vint i) ->
+  eval_expr ge e le m tid ne (if Archi.ptr64 then make_longofint a si else a) etrc (Vptrofs (ptrofs_of_int si i)).
 Proof.
   intros. unfold Vptrofs, ptrofs_of_int. destruct Archi.ptr64 eqn:SF.
 - unfold make_longofint. destruct si.
@@ -855,9 +988,9 @@ Proof.
 Qed.
 
 Remark make_ptrofs_of_int64_correct:
-  forall e le m a i,
-  eval_expr ge e le m a (Vlong i) ->
-  eval_expr ge e le m (if Archi.ptr64 then a else Eunop Ointoflong a) (Vptrofs (Ptrofs.of_int64 i)).
+  forall tid ne etrc e le m a i,
+  eval_expr ge e le m tid ne a etrc (Vlong i) ->
+  eval_expr ge e le m tid ne (if Archi.ptr64 then a else Eunop Ointoflong a) etrc (Vptrofs (Ptrofs.of_int64 i)).
 Proof.
   intros. unfold Vptrofs. destruct Archi.ptr64 eqn:SF.
 - replace (Ptrofs.to_int64 (Ptrofs.of_int64 i)) with i. auto.
@@ -869,21 +1002,21 @@ Qed.
 Lemma make_cmp_correct: forall cmp, binary_constructor_correct (make_cmp cmp) (sem_cmp cmp).
 Proof.
   red; unfold sem_cmp, make_cmp; intros until m; intros SEM MAKE EV1 EV2;
-  destruct (classify_cmp tya tyb).
-- inv MAKE. eapply make_cmp_ptr_correct; eauto.
-- inv MAKE. destruct vb; InvEval; eauto using make_cmp_ptr_correct, make_ptrofs_of_int_correct.
-- inv MAKE. destruct va; InvEval; eauto using make_cmp_ptr_correct, make_ptrofs_of_int_correct.
-- inv MAKE. destruct vb; InvEval; eauto using make_cmp_ptr_correct, make_ptrofs_of_int64_correct.
-- inv MAKE. destruct va; InvEval; eauto using make_cmp_ptr_correct, make_ptrofs_of_int64_correct.
+  destruct (classify_cmp tya tyb). 
+- left; intros. inv MAKE. eapply make_cmp_ptr_correct; eauto. 
+- left; intros. inv MAKE. destruct vb; InvEval; eauto using make_cmp_ptr_correct, make_ptrofs_of_int_correct. 
+- left; intros. inv MAKE. destruct va; InvEval; eauto using make_cmp_ptr_correct, make_ptrofs_of_int_correct.
+- left; intros. inv MAKE. destruct vb; InvEval; eauto using make_cmp_ptr_correct, make_ptrofs_of_int64_correct.
+- left; intros. inv MAKE. destruct va; InvEval; eauto using make_cmp_ptr_correct, make_ptrofs_of_int64_correct.
 - eapply make_binarith_correct; eauto; intros; auto.
 Qed.
 
 Lemma transl_unop_correct:
-  forall op a tya c va v e le m,
+  forall tid ne etrc op a tya c va v e le m,
   transl_unop op a tya = OK c ->
   sem_unary_operation op va tya m = Some v ->
-  eval_expr ge e le m a va ->
-  eval_expr ge e le m c v.
+  eval_expr ge e le m tid ne a etrc va ->
+  eval_expr ge e le m tid ne c etrc v.
 Proof.
   intros. destruct op; simpl in *.
   eapply make_notbool_correct; eauto.
@@ -893,14 +1026,15 @@ Proof.
 Qed.
 
 Lemma transl_binop_correct:
-  forall op a tya b tyb c va vb v e le m,
+  forall tid ne1 ne2 etrc1 etrc2 op a tya b tyb c va vb v e le m,
   transl_binop cunit.(prog_comp_env) op a tya b tyb = OK c ->
   sem_binary_operation prog.(prog_comp_env) op va tya vb tyb m = Some v ->
-  eval_expr ge e le m a va ->
-  eval_expr ge e le m b vb ->
-  eval_expr ge e le m c v.
+  eval_expr ge e le m tid ne1 a etrc1 va ->
+  eval_expr ge e le m tid ne2 b etrc2 vb ->
+  ((ne1 <= ne2)%nat -> eval_expr ge e le m tid ne2 c (etrc1 ++ etrc2) v) \/
+  ((ne2 <= ne1)%nat -> eval_expr ge e le m tid ne1 c (etrc2 ++ etrc1) v).
 Proof.
-  intros. destruct op; simpl in *.
+  intros. destruct op; simpl in *. 
   eapply make_add_correct; eauto.
   eapply make_sub_correct; eauto.
   eapply make_mul_correct; eauto.
@@ -909,8 +1043,8 @@ Proof.
   eapply make_and_correct; eauto.
   eapply make_or_correct; eauto.
   eapply make_xor_correct; eauto.
-  eapply make_shl_correct; eauto.
-  eapply make_shr_correct; eauto.
+  left. intros. eapply make_shl_correct; eauto. 
+  left. intros. eapply make_shr_correct; eauto. 
   eapply make_cmp_correct; eauto.
   eapply make_cmp_correct; eauto.
   eapply make_cmp_correct; eauto.
@@ -937,53 +1071,78 @@ Proof.
 Qed.
 
 Lemma make_load_correct:
-  forall addr ty bf code b ofs v e le m,
+  forall tid ne etrc addr ty bf code b ofs v e le m,
   make_load addr ty bf = OK code ->
-  eval_expr ge e le m addr (Vptr b ofs) ->
+  eval_expr ge e le m tid ne addr etrc (Vptr b ofs) ->
   deref_loc ty m b ofs bf v ->
-  eval_expr ge e le m code v.
-Proof.
-  unfold make_load; intros until m; intros MKLOAD EVEXP DEREF.
-  inv DEREF.
+  (* let Eid := Events.ThreadEvent tid ne in 
+  let exec := mkEEvent Eid (Events.Aload false Events.Opln (Vptr b ofs) v) ∅ ∅ ∅ in  *)
+  (* (etrc ++ (exec::nil)) *)
+  exists ne' etrc', (ne <= ne')%nat /\ eval_expr ge e le m tid ne' code etrc' v. 
+Proof. 
+  unfold make_load; intros until m; intros MKLOAD EVEXP DEREF. 
+  inv DEREF. 
 - (* scalar *)
-  rewrite H in MKLOAD. inv MKLOAD. apply eval_Eload with (Vptr b ofs); auto.
+  rewrite H in MKLOAD. inv MKLOAD.
+  pose (Eid := Events.ThreadEvent tid ne). 
+  pose (exec := mkEEvent Eid (Events.Aload false Events.Opln (Vptr b ofs) v) ∅ ∅ ∅).  
+  exists (ne + 1)%nat, (etrc ++ (exec::nil)). split. lia.      
+  apply eval_Eload; auto. 
 - (* by reference *)
-  rewrite H in MKLOAD. inv MKLOAD. auto.
+  rewrite H in MKLOAD. inv MKLOAD. exists ne, etrc. split. lia. auto. 
 - (* by copy *)
-  rewrite H in MKLOAD. inv MKLOAD. auto.
+  rewrite H in MKLOAD. inv MKLOAD. exists ne, etrc. split. lia. auto.
 - (* by bitfield *)
-  inv H.
-  unfold make_extract_bitfield in MKLOAD. unfold bitfield_extract.
-  exploit (first_bit_range sz pos width); eauto. lia. intros [A1 A2].
+  inv H. 
+  unfold make_extract_bitfield in MKLOAD. unfold bitfield_extract. 
+  exploit (first_bit_range sz pos width); eauto. lia. intros [A1 A2]. 
   set (amount1 := Int.repr (Int.zwordsize - first_bit sz pos width - width)) in MKLOAD.
-  set (amount2 := Int.repr (Int.zwordsize - width)) in MKLOAD.
-  destruct (zle 0 pos && zlt 0 width && zle (pos + width) (bitsize_carrier sz)); inv MKLOAD.
-  set (e1 := Eload (chunk_for_carrier sz) addr).
-  assert (E1: eval_expr ge e le m e1 (Vint c)) by (econstructor; eauto).
-  set (e2 := Ebinop Oshl e1 (make_intconst amount1)).
-  assert (E2: eval_expr ge e le m e2 (Vint (Int.shl c amount1))).
-  { econstructor; eauto using make_intconst_correct. cbn.
+  set (amount2 := Int.repr (Int.zwordsize - width)) in MKLOAD. 
+  destruct (zle 0 pos && zlt 0 width && zle (pos + width) (bitsize_carrier sz)); inv MKLOAD. 
+  set (e1 := Eload (chunk_for_carrier sz) addr). 
+  set (Eid := Events.ThreadEvent tid ne). 
+  set (exec := mkEEvent Eid (Events.Aload false Events.Opln (Vptr b ofs) (Vint c)) ∅ ∅ ∅). 
+  assert (E1: eval_expr ge e le m tid (ne + 1)%nat e1 (etrc ++ (exec::nil)) (Vint c)) by (econstructor; eauto). 
+  set (e2 := Ebinop Oshl e1 (make_intconst amount1)). 
+  assert (E2: eval_expr ge e le m tid (ne + 1)%nat e2 ((etrc ++ (exec::nil)) ++ EE0) (Vint (Int.shl c amount1))). 
+  { econstructor; eauto using make_intconst_correct. cbn. 
     unfold amount1 at 1; rewrite int_ltu_true by lia. auto. } 
-  econstructor; eauto using make_intconst_correct.
-  destruct (Ctypes.intsize_eq sz IBool || Ctypes.signedness_eq sg Unsigned); cbn.
+  exists (ne + 1)%nat, (((etrc ++ exec::nil) ++ EE0) ++ EE0). 
+  split. lia.  
+  econstructor; eauto using make_intconst_correct. 
+  destruct (Ctypes.intsize_eq sz IBool || Ctypes.signedness_eq sg Unsigned); cbn. 
   + unfold amount2 at 1; rewrite int_ltu_true by lia. 
     rewrite Int.unsigned_bitfield_extract_by_shifts by lia. auto.
   + unfold amount2 at 1; rewrite int_ltu_true by lia. 
     rewrite Int.signed_bitfield_extract_by_shifts by lia. auto.
 Qed.
 
+(* Because the dst and src expressions are evaluated more than once in the statement generated by 
+   make_store_bitfield we need to generalise eval_expr ..., to do this we should formalise and prove the following lemma 
+   
+   forall tid ne etrc expr v,  
+      eval_expr tid ne expr etrc v -> 
+        forall ne', ne <= ne' -> 
+          exists etrc', eval_expr tid ne' expr etrc' v *)
 Lemma make_store_bitfield_correct: 
-  forall f sz sg pos width dst src ty k e le m b ofs v m' s,
-  eval_expr ge e le m dst (Vptr b ofs) ->
-  eval_expr ge e le m src v ->
+  forall tid ne1 ne2 etrc1 etrc2 f sz sg pos width dst src ty k e le m b ofs v m' s,
+  eval_expr ge e le m tid ne1 dst etrc1 (Vptr b ofs) ->
+  eval_expr ge e le m tid ne2 src etrc2 v ->
+  (ne1 <= ne2)%nat -> 
   assign_loc prog.(prog_comp_env) ty m b ofs (Bits sz sg pos width) v m' ->
   make_store_bitfield sz sg pos width dst src = OK s ->
-  step ge (State f s k e le m) E0 (State f Sskip k e le m').
-Proof.
-  intros until s; intros DST SRC ASG MK.
-  inv ASG. inv H5. unfold make_store_bitfield in MK.
+
+  exists ne' etrc', 
+    thread_step ge tid ne' (TState f s k e le m) E0 etrc' (TState f Sskip k e le m').
+Proof. 
+  intros until s; intros DST SRC NE ASG MK. 
+  inv ASG. inv H5. unfold make_store_bitfield in MK. 
   destruct (zle 0 pos && zlt 0 width && zle (pos + width) (bitsize_carrier sz)); inv MK.
-  econstructor; eauto.
+  set (Eid := Events.ThreadEvent tid ne2). 
+  set (exec :=  mkEEvent Eid (Events.Aload Events.Xpln Events.Opln (Vptr b ofs) (Vint n)) ∅ ∅ ∅). 
+  exists (ne2 + 1)%nat,  (etrc1 ++ (((etrc2 ++ EE0) ++ EE0) ++ ((etrc1 ++ ((exec::nil))) ++ EE0)) ++ (exec::nil)).   
+  econstructor; eauto.  econstructor. econstructor. econstructor. eauto. econstructor. simpl. eauto. 
+  econstructor. simpl. eauto. econstructor. simpl. eauto. eauto. simpl. eauto. econstructor. econstructor.                  
   exploit (first_bit_range sz pos width); eauto. lia. intros [A1 A2].
   rewrite Int.bitfield_insert_alternative by lia.
   set (amount := first_bit sz pos width).

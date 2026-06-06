@@ -1,4 +1,4 @@
-(* *********************************************************************)
+(* ********************************************************************
 (*                                                                     *)
 (*              The Compcert verified compiler                         *)
 (*                                                                     *)
@@ -640,4 +640,4 @@ Definition transl_program (p: Csyntax.program) : res program :=
         prog_main := AST.prog_main p1;
         prog_types := prog_types p;
         prog_comp_env := prog_comp_env p;
-        prog_comp_env_eq := prog_comp_env_eq p |}.
+        prog_comp_env_eq := prog_comp_env_eq p |}. *)

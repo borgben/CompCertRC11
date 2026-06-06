@@ -39,6 +39,16 @@ Record execution_event := mkEEvent {
 Definition exec_trace := list execution_event.
 Definition EE0: exec_trace := nil.
 
+Lemma exec_trace_ee0_r: forall etrc:exec_trace, etrc ++ EE0 = etrc. 
+Proof. 
+  intros. unfold EE0. rewrite app_nil_r. reflexivity.  
+Qed.
+
+Lemma exec_trace_ee0_l: forall etrc:exec_trace, EE0 ++ etrc = etrc. 
+Proof. 
+  intros. unfold EE0. rewrite app_nil_l. reflexivity.  
+Qed.
+
 (* Section to isolate the Hahn import from the rest of the file, as it causes issues. *)
 Module NeedsHahn.
   Import Hahn.

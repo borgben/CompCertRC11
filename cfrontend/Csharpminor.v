@@ -75,7 +75,7 @@ Inductive stmt : Type :=
   | Sgoto: label -> stmt
   | Sfence: stmt 
   | Sthreadcreate: expr -> expr -> stmt
-  | Satomic: option ident  -> atomic_statement -> list expr -> stmt
+  | Satomic: atomic_statement -> list expr -> stmt
 with lbl_stmt : Type :=
   | LSnil: lbl_stmt
   | LScons: option Z -> stmt -> lbl_stmt -> lbl_stmt

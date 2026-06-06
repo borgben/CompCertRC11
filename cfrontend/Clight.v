@@ -110,7 +110,7 @@ Inductive statement : Type :=
   | Sgoto : label -> statement
   | Sfence: statement (** Fence statement *)
   | Sthreadcreate: expr -> expr -> statement (** Thread creation primitive *)
-  | Satomic: option (ident * type) -> atomic_statement -> list expr -> statement (** Atomic Operation *)
+  | Satomic: atomic_statement -> list type -> list expr -> statement (** Atomic Operation *)
 with labeled_statements : Type :=            (**r cases of a [switch] *)
   | LSnil: labeled_statements
   | LScons: option Z -> statement -> labeled_statements -> labeled_statements
