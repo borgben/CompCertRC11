@@ -39,6 +39,46 @@ Record execution_event := mkEEvent {
 Definition exec_trace := list execution_event.
 Definition EE0: exec_trace := nil.
 
+Definition inc_actid (exec_e:execution_event) (i:nat): execution_event := 
+  match (EE_id exec_e) with 
+  | (Events.InitEvent l) => exec_e 
+  | (Events.ThreadEvent tid idx) => mkEEvent (Events.ThreadEvent tid (idx + i)) (EE_label exec_e) (EE_data exec_e) (EE_addr exec_e) (EE_ctrl exec_e)
+end.
+
+   
+Lemma inc_actid_0: forall (exec_e:execution_event), inc_actid exec_e 0 = exec_e. 
+Proof. 
+  intros. unfold inc_actid. destruct (EE_id exec_e) eqn:E; eauto.  
+  rewrite Nat.add_0_r. destruct exec_e. simpl. destruct EE_id0 eqn:E'. simpl in E. inversion E. 
+  simpl in E. inversion E. subst. eauto. 
+Qed.     
+
+Lemma inc_actid_S_n: 
+  forall (exec_e:execution_event) (n:nat), inc_actid exec_e (S n) = inc_actid (inc_actid exec_e n) 1. 
+Proof with eauto.     
+ intros. induction n. 
+ - rewrite inc_actid_0... 
+ - destruct exec_e eqn:E. destruct EE_id0 eqn:E'.   
+   -- subst. unfold inc_actid. simpl... 
+   -- subst. unfold inc_actid. simpl. rewrite <- Nat.add_assoc.  rewrite Nat.add_1_r...
+Qed.    
+
+Lemma etrc_inc_actid_0: forall (etrc:exec_trace), 
+  map (fun x => inc_actid x 0) etrc = etrc. 
+Proof. 
+  intros. induction etrc. 
+  - eauto.
+  - simpl. rewrite inc_actid_0. rewrite IHetrc. reflexivity.         
+Qed.             
+
+Lemma etrc_inc_actid_1: forall (etrc:exec_trace) (n:nat), 
+  map (fun x => inc_actid x (S n)) etrc = map (fun x => inc_actid x (S 0)) (map (fun x => inc_actid x n) etrc).  
+Proof with eauto. 
+  intros. induction etrc...  
+  - simpl. rewrite IHetrc. rewrite inc_actid_S_n...    
+Qed.             
+
+
 Lemma exec_trace_ee0_r: forall etrc:exec_trace, etrc ++ EE0 = etrc. 
 Proof. 
   intros. unfold EE0. rewrite app_nil_r. reflexivity.  
@@ -63,7 +103,7 @@ Module NeedsHahn.
        rmw_dep := G.(rmw_dep) (* TODO: ∪ drmw_dep × (eq e) *);
        rf := G.(rf);
        co := G.(co);
-    |}).
+    |}). 
 End NeedsHahn.
 Definition add_event := NeedsHahn.add_event.
 

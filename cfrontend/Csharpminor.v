@@ -354,6 +354,35 @@ Inductive eval_expr:Events.thread_id -> nat -> expr -> exec_trace -> val -> Prop
       let exec := mkEEvent Eid (Events.Aload false Events.Opln v1 v) ∅ ∅ ∅ in 
       eval_expr tid (ne+1) (Eload chunk a) (etrc ++ (exec::nil)) v.  
 
+  Lemma expr_val_succ: forall tid ne' y expr etrc v,  
+    eval_expr tid (S ne') expr (map (fun x => inc_actid x (S y)) etrc) v = 
+    eval_expr tid (S ne') expr (map (fun x => inc_actid x (S 0)) (map (fun x : execution_event => inc_actid x y) etrc)) v. 
+  Proof with eauto. 
+    intros. rewrite etrc_inc_actid_1...
+  Qed.       
+
+  Lemma expr_val_implies_succ: forall tid ne' expr etrc v,  
+    eval_expr tid ne' expr etrc v ->  
+    eval_expr tid (S ne') expr (map (fun x => inc_actid x (S 0)) etrc) v.  
+  Proof with eauto. 
+    intros. induction H. all: try(simpl; econstructor; eauto).
+    - rewrite map_app. econstructor... lia. 
+    - rewrite map_app.  rewrite <- Nat.add_1_r. econstructor... rewrite Nat.add_1_r...                 
+  Qed. 
+
+  Lemma expr_val_weakening: forall tid ne ne' etrc expr v,  
+      eval_expr tid ne expr etrc v -> 
+        (ne <= ne')%nat -> 
+          eval_expr tid ne' expr (map (fun x => inc_actid x (ne' - ne)%nat) etrc) v. 
+  Proof with eauto.  
+    intros. 
+    induction ne'.  
+    - inversion H0; subst; induction expr0; simpl; rewrite etrc_inc_actid_0; eauto. 
+    - inversion H0. subst. simpl. rewrite Nat.sub_diag. rewrite etrc_inc_actid_0... 
+      -- rewrite Nat.sub_succ_l... apply IHne' in H2. subst. rewrite expr_val_succ. 
+         apply expr_val_implies_succ in H2...              
+  Qed.  
+                        
 (** Evaluation of a list of expressions:
   [eval_exprlist prg e m al vl] states that the list [al] of
   expressions evaluate to the list [vl] of values.  The other
