@@ -650,7 +650,7 @@ Definition ptrofs_of_int (si: signedness) (n: int) : ptrofs :=
   | Unsigned => Ptrofs.of_intu n
   end.
 
-Definition sem_add_ptr_int (cenv: composite_env) (ty: type) (si: signedness) (v1 v2: val): option val :=
+Definition sem_add_ptr_int_l (cenv: composite_env) (ty: type) (si: signedness) (v1 v2: val): option val :=
   match v1, v2 with
   | Vptr b1 ofs1, Vint n2 =>
       let n2 := ptrofs_of_int si n2 in
@@ -663,7 +663,20 @@ Definition sem_add_ptr_int (cenv: composite_env) (ty: type) (si: signedness) (v1
   | _,  _ => None
   end.
 
-Definition sem_add_ptr_long (cenv: composite_env) (ty: type) (v1 v2: val): option val :=
+Definition sem_add_ptr_int_r (cenv: composite_env) (ty: type) (si: signedness) (v1 v2: val): option val :=
+  match v1, v2 with
+  | Vint n1, Vptr b2 ofs2 =>
+      let n1 := ptrofs_of_int si n1 in
+      Some (Vptr b2 (Ptrofs.add ofs2 (Ptrofs.mul (Ptrofs.repr (sizeof cenv ty)) n1)))
+  | Vint n1, Vint n2 =>
+      if Archi.ptr64 then None else Some (Vint (Int.add (Int.mul (Int.repr (sizeof cenv ty)) n1)  n2))
+  | Vint n1, Vlong n2  =>
+      let n1 := cast_int_long si n1 in
+      if Archi.ptr64 then Some (Vlong (Int64.add (Int64.mul (Int64.repr (sizeof cenv ty)) n1) n2 )) else None
+  | _,  _ => None
+  end.
+
+Definition sem_add_ptr_long_l (cenv: composite_env) (ty: type) (v1 v2: val): option val :=
   match v1, v2 with
   | Vptr b1 ofs1, Vlong n2 =>
       let n2 := Ptrofs.of_int64 n2 in
@@ -676,16 +689,30 @@ Definition sem_add_ptr_long (cenv: composite_env) (ty: type) (v1 v2: val): optio
   | _,  _ => None
   end.
 
+
+Definition sem_add_ptr_long_r (cenv: composite_env) (ty: type) (v1 v2: val): option val :=
+  match v1, v2 with
+  | Vlong n1, Vptr b2 ofs2 =>
+      let n1 := Ptrofs.of_int64 n1 in
+      Some (Vptr b2 (Ptrofs.add ofs2 (Ptrofs.mul (Ptrofs.repr (sizeof cenv ty)) n1)))
+  | Vlong n1, Vint n2  =>
+      let n1 := Int.repr (Int64.unsigned n1) in
+      if Archi.ptr64 then None else Some (Vint (Int.add (Int.mul (Int.repr (sizeof cenv ty)) n1) n2))
+  | Vlong n1, Vlong n2 =>
+      if Archi.ptr64 then Some (Vlong (Int64.add (Int64.mul (Int64.repr (sizeof cenv ty)) n1) n2 )) else None
+  | _,  _ => None
+  end.
+
 Definition sem_add (cenv: composite_env) (v1:val) (t1:type) (v2: val) (t2:type) (m: mem): option val :=
   match classify_add t1 t2 with
   | add_case_pi ty si =>             (**r pointer plus integer *)
-      sem_add_ptr_int cenv ty si v1 v2
+      sem_add_ptr_int_l cenv ty si v1 v2
   | add_case_pl ty =>                (**r pointer plus long *)
-      sem_add_ptr_long cenv ty v1 v2
+      sem_add_ptr_long_l cenv ty v1 v2
   | add_case_ip si ty =>             (**r integer plus pointer *)
-      sem_add_ptr_int cenv ty si v2 v1
+      sem_add_ptr_int_r cenv ty si v1 v2
   | add_case_lp ty =>                (**r long plus pointer *)
-      sem_add_ptr_long cenv ty v2 v1
+      sem_add_ptr_long_r cenv ty v1 v2
   | add_default =>
       sem_binarith
         (fun sg n1 n2 => Some(Vint(Int.add n1 n2)))
@@ -1351,15 +1378,28 @@ Proof.
 - (* add *)
   assert (A: forall cenv ty si v1' v2' tv1' tv2',
              Val.inject f v1' tv1' -> Val.inject f v2' tv2' ->
-             sem_add_ptr_int cenv ty si v1' v2' = Some v ->
-             exists tv, sem_add_ptr_int cenv ty si tv1' tv2' = Some tv /\ Val.inject f v tv).
-  { intros. unfold sem_add_ptr_int in *; inv H2; inv H3; TrivialInject.
+             sem_add_ptr_int_l cenv ty si v1' v2' = Some v ->
+             exists tv, sem_add_ptr_int_l cenv ty si tv1' tv2' = Some tv /\ Val.inject f v tv).
+  { intros. unfold sem_add_ptr_int_l in *; inv H2; inv H3; TrivialInject.
+    econstructor. eauto. repeat rewrite Ptrofs.add_assoc. decEq. apply Ptrofs.add_commut. 
+  }
+  assert (C: forall cenv ty si v1' v2' tv1' tv2',
+             Val.inject f v1' tv1' -> Val.inject f v2' tv2' ->
+             sem_add_ptr_int_r cenv ty si v1' v2' = Some v ->
+             exists tv, sem_add_ptr_int_r cenv ty si tv1' tv2' = Some tv /\ Val.inject f v tv).
+  { intros. unfold sem_add_ptr_int_r in *; inv H2; inv H3; TrivialInject.
     econstructor. eauto. repeat rewrite Ptrofs.add_assoc. decEq. apply Ptrofs.add_commut. }
   assert (B: forall cenv ty v1' v2' tv1' tv2',
              Val.inject f v1' tv1' -> Val.inject f v2' tv2' ->
-             sem_add_ptr_long cenv ty v1' v2' = Some v ->
-             exists tv, sem_add_ptr_long cenv ty tv1' tv2' = Some tv /\ Val.inject f v tv).
-  { intros. unfold sem_add_ptr_long in *; inv H2; inv H3; TrivialInject.
+             sem_add_ptr_long_l cenv ty v1' v2' = Some v ->
+             exists tv, sem_add_ptr_long_l cenv ty tv1' tv2' = Some tv /\ Val.inject f v tv). 
+  { intros. unfold sem_add_ptr_long_l in *; inv H2; inv H3; TrivialInject.
+    econstructor. eauto. repeat rewrite Ptrofs.add_assoc. decEq. apply Ptrofs.add_commut. }
+  assert (D: forall cenv ty v1' v2' tv1' tv2',
+             Val.inject f v1' tv1' -> Val.inject f v2' tv2' ->
+             sem_add_ptr_long_r cenv ty v1' v2' = Some v ->
+             exists tv, sem_add_ptr_long_r cenv ty tv1' tv2' = Some tv /\ Val.inject f v tv). 
+  { intros. unfold sem_add_ptr_long_r in *; inv H2; inv H3; TrivialInject.
     econstructor. eauto. repeat rewrite Ptrofs.add_assoc. decEq. apply Ptrofs.add_commut. }
   unfold sem_add in *; destruct (classify_add ty1 ty2); eauto.
   + eapply sem_binarith_inject; eauto; intros; exact I.

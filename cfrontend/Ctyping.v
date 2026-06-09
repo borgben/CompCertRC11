@@ -1549,7 +1549,7 @@ Proof.
   intros until m; intros TY SEM WT1 WT2.
   destruct op; simpl in TY; simpl in SEM.
 - (* add *)
-  unfold sem_add, sem_add_ptr_int, sem_add_ptr_long in SEM; DestructCases; auto with ty.
+  unfold sem_add, sem_add_ptr_int_l, sem_add_ptr_int_r, sem_add_ptr_long_l, sem_add_ptr_long_r in SEM; DestructCases; auto with ty. 
   eapply pres_sem_binarith; eauto; intros; exact I.
 - (* sub *)
   unfold sem_sub in SEM; DestructCases; auto with ty.
