@@ -614,8 +614,7 @@ Definition binary_constructor_correct
     (sem: val -> type -> val -> type -> mem -> option val): Prop :=
   forall tid ne1 ne2 etrc1 etrc2 a tya b tyb c va vb v e le m,
   sem va tya vb tyb m = Some v ->
-  make a tya b tyb = OK c ->
-   
+  make a tya b tyb = OK c -> 
   eval_expr ge e le m tid ne1 a etrc1 va ->
   eval_expr ge e le m tid ne2 b etrc2 vb ->
   ((ne1 <= ne2)%nat -> eval_expr ge e le m tid ne2 c (etrc1 ++ etrc2) v) \/ 
@@ -771,8 +770,8 @@ Proof.
     auto with ptrofs.
   } 
   red; unfold make_add, sem_add; 
-  intros until m. intros SEM MAKE EV1 EV2;  
-  destruct (classify_add tya tyb); eauto.   
+  intros until m. intros SEM MAKE EV1 EV2.  
+  destruct (classify_add tya tyb); eauto;  
   eapply make_binarith_correct; eauto; intros; auto. 
 Qed.
 
@@ -1203,18 +1202,18 @@ Proof.
 Qed.
 
 Lemma make_normalization_correct:
-  forall e le m a v t,
-  eval_expr ge e le m a v ->
+  forall tid ne etrc e le m a v t,
+  eval_expr ge e le m tid ne a etrc v ->
   wt_val v t ->
-  eval_expr ge e le m (make_normalization t a) v.
-Proof.
-  intros. destruct t; simpl; auto. inv H0.
-- destruct i; simpl in H3.
+  eval_expr ge e le m tid ne (make_normalization t a) etrc v.
+Proof. 
+  intros. destruct t; simpl; auto. inv H0. 
+- destruct i; simpl in H3. 
   + destruct s; econstructor; eauto; simpl; congruence.
   + destruct s; econstructor; eauto; simpl; congruence.
-  + auto.
+  + auto. 
   + econstructor; eauto. destruct H3; subst n; reflexivity.
-- auto.
+- auto. 
 - destruct i.
   + destruct s; econstructor; eauto. 
   + destruct s; econstructor; eauto.
@@ -1297,8 +1296,7 @@ Proof.
   intros id [b ty] GET. exists (b, Ctypes.sizeof ge ty); split. eapply me_local; eauto. red; auto.
   intros id [b sz] GET. exploit me_local_inv; eauto. intros [ty EQ].
   exploit me_local; eauto. intros EQ1.
-  exists (b, ty); split. auto. red; split; congruence.
-
+  exists (b, ty); split. auto. red; split; congruence. 
   unfold blocks_of_env, Clight.blocks_of_env.
   generalize H0. induction 1. auto.
   simpl. f_equal; auto.
@@ -1412,6 +1410,9 @@ Section EXPR.
 
 Variable cunit: Clight.program.
 Hypothesis LINK: linkorder cunit prog.
+(* Variable tid: Events.thread_id.
+Variable ne: nat. 
+Variable etrc:exec_trace.   *)
 Variable e: Clight.env.
 Variable le: temp_env.
 Variable m: mem.
@@ -1419,12 +1420,12 @@ Variable te: Csharpminor.env.
 Hypothesis MENV: match_env e te.
 
 Lemma transl_expr_lvalue:
-  forall a loc ofs bf ta,
-  Clight.eval_lvalue ge e le m a loc ofs bf ->
+  forall tid ne etrc a loc ofs bf ta,
+  Clight.eval_lvalue ge e le m tid ne a etrc loc ofs bf ->
   transl_expr cunit.(prog_comp_env) a = OK ta ->
   exists tb, transl_lvalue cunit.(prog_comp_env) a = OK (tb, bf)
           /\ make_load tb (typeof a) bf = OK ta.
-Proof.
+Proof. 
   intros until ta; intros EVAL TR. inv EVAL; simpl in TR.
 - (* var local *)
   exists (Eaddrof id); auto.
@@ -1455,16 +1456,16 @@ Proof.
 Qed.
 
 Lemma transl_expr_lvalue_correct:
-  (forall a v,
-   Clight.eval_expr ge e le m a v ->
+  (forall tid ne a etrc v,
+   Clight.eval_expr ge e le m tid ne a etrc v ->
    forall ta (TR: transl_expr cunit.(prog_comp_env) a = OK ta) ,
-   Csharpminor.eval_expr tge te le m ta v)
-/\(forall a b ofs bf,
-   Clight.eval_lvalue ge e le m a b ofs bf ->
+   Csharpminor.eval_expr tge te le m tid ne ta etrc v)
+/\(forall tid ne a etrc b ofs bf,
+   Clight.eval_lvalue ge e le m tid ne a etrc b ofs bf ->
    forall ta bf' (TR: transl_lvalue cunit.(prog_comp_env) a = OK (ta, bf')),
-   bf = bf' /\ Csharpminor.eval_expr tge te le m ta (Vptr b ofs)).
-Proof.
-  apply eval_expr_lvalue_ind; intros; try (monadInv TR).
+   bf = bf' /\ Csharpminor.eval_expr tge te le m tid ne ta etrc (Vptr b ofs)).
+Proof. 
+  apply eval_expr_lvalue_ind; intros; try (monadInv TR). 
 - (* const int *)
   apply make_intconst_correct.
 - (* const float *)
