@@ -1154,7 +1154,7 @@ Lemma make_load_correct_bitfield:
   let Eid := Events.ThreadEvent tid ne in  
   let exec := mkEEvent Eid (Events.Aload false Events.Opln (Vptr b ofs) v) ∅ ∅ ∅ in  
   eval_expr ge e le m tid (ne+1)%nat code ( etrc ++ exec::nil) v.
-  Proof.
+  Proof. 
     intros until m.
     intros sz sg pos width MKLOAD EVEXP DEREF. intros.  
     unfold make_load in MKLOAD;   
