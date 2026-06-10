@@ -1164,7 +1164,10 @@ Lemma make_load_correct_bitfield:
     set (amount2 := Int.repr (Int.zwordsize - width)) in MKLOAD. 
     destruct (zle 0 pos && zlt 0 width && zle (pos + width) (bitsize_carrier sz)); inv MKLOAD;
     set (e1 := Eload (chunk_for_carrier sz) addr). 
-    assert (E1: eval_expr ge e le m tid (ne + 1)%nat e1 (etrc ++ (exec::nil)) (Vint c)) by (econstructor; eauto). 
+    assert (E1: eval_expr ge e le m tid (ne + 1)%nat e1 (etrc ++ (exec::nil)) (Vint c)). 
+    {
+      econstructor. 
+    } 
     set (e2 := Ebinop Oshl e1 (make_intconst amount1)). 
     assert (E2: eval_expr ge e le m tid (ne + 1)%nat e2 ((etrc ++ (exec::nil)) ++ EE0) (Vint (Int.shl c amount1))). 
   { econstructor; eauto using make_intconst_correct. cbn. 
