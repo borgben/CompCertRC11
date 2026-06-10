@@ -1163,7 +1163,13 @@ Lemma make_load_correct_bitfield:
     set (amount1 := Int.repr (Int.zwordsize - first_bit sz pos width - width)) in MKLOAD.
     set (amount2 := Int.repr (Int.zwordsize - width)) in MKLOAD. 
     destruct (zle 0 pos && zlt 0 width && zle (pos + width) (bitsize_carrier sz)); inv MKLOAD. 
-    replace (etrc ++ exec::nil) with ((etrc ++ exec::nil) ++ EE0) by ( apply exec_trace_ee0_r).   
+    replace (etrc ++ exec::nil) with (((etrc ++ exec::nil) ++ EE0) ++ EE0) by (rewrite exec_trace_ee0_r; apply exec_trace_ee0_r ).      
+    econstructor; eauto using make_intconst_correct. econstructor. econstructor. eauto.   
+  destruct (Ctypes.intsize_eq sz IBool || Ctypes.signedness_eq sg Unsigned); cbn. 
+  + unfold amount2 at 1; rewrite int_ltu_true by lia. 
+    rewrite Int.unsigned_bitfield_extract_by_shifts by lia. auto.
+  + unfold amount2 at 1; rewrite int_ltu_true by lia. 
+    rewrite Int.signed_bitfield_extract_by_shifts by lia. auto. 
     econstructor.   replace (etrc ++ exec::nil) with ((etrc ++ exec::nil) ++ EE0) by ( apply exec_trace_ee0_r).   
     econstructor. econstructor; eauto with cshm. simpl. simpl in H3; eauto with cshm. unfold bitfield_extract. rewrite H3.    
     destruct (Ctypes.intsize_eq sz IBool || Ctypes.signedness_eq sg Unsigned); cbn.   
