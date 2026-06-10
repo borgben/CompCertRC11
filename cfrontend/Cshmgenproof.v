@@ -829,9 +829,9 @@ Qed.
 Lemma make_sub_correct: binary_constructor_correct (make_sub cunit.(prog_comp_env)) (sem_sub prog.(prog_comp_env)).
 Proof. 
   red; unfold make_sub, sem_sub;
-  intros until m; intros SEM MAKE EV1 EV2;
+  intros until m; intros SEM MAKE EV1 EV2 NE;
   destruct (classify_sub tya tyb); try (monadInv MAKE).  
-- left; intros NE. destruct Archi.ptr64 eqn:SF; inv EQ0; rewrite (transl_sizeof _ _ _ _ LINK EQ). 
+-   destruct Archi.ptr64 eqn:SF; inv EQ0; rewrite (transl_sizeof _ _ _ _ LINK EQ). 
 + destruct va; InvEval; destruct vb; inv SEM; replace (etrc2) with (EE0 ++ etrc2) by (apply exec_trace_ee0_l); 
   econstructor; eauto with cshm. 
   simpl. rewrite SF. apply f_equal. apply f_equal. apply f_equal. 
@@ -843,7 +843,7 @@ Proof.
   eauto with cshm. simpl. rewrite SF. apply f_equal. apply f_equal. apply f_equal. 
   assert (Ptrofs.agree32 (ptrofs_of_int si i0) i0) by (destruct si; simpl; auto with ptrofs).
   auto with ptrofs. 
--  left; intros NE. rewrite (transl_sizeof _ _ _ _ LINK EQ) in EQ0. clear EQ.
+-    rewrite (transl_sizeof _ _ _ _ LINK EQ) in EQ0. clear EQ.
   set (sz := Ctypes.sizeof (prog_comp_env prog) ty) in *.
   destruct va; InvEval; destruct vb; InvEval.
   destruct (eq_block b0 b1); try discriminate.
@@ -878,7 +878,7 @@ Proof.
   rewrite H0 in E; rewrite Int.signed_mone in E; extlia.
   rewrite andb_false_r; simpl. unfold Vptrofs; rewrite SF. apply f_equal. apply f_equal.
   symmetry. auto with ptrofs. 
--  left; intros NE. destruct Archi.ptr64 eqn:SF; inv EQ0; rewrite (transl_sizeof _ _ _ _ LINK EQ). 
+-    destruct Archi.ptr64 eqn:SF; inv EQ0; rewrite (transl_sizeof _ _ _ _ LINK EQ). 
 + destruct va; InvEval; destruct vb; inv SEM; eauto with cshm; 
   replace (etrc2) with (EE0 ++ etrc2) by (apply exec_trace_ee0_l);  econstructor; eauto with cshm. 
   simpl. rewrite SF. apply f_equal. apply f_equal. apply f_equal. 
@@ -1053,12 +1053,12 @@ Lemma make_cmp_correct: forall cmp, binary_constructor_correct (make_cmp cmp) (s
 Proof.
   red; unfold sem_cmp, make_cmp; intros until m; intros SEM MAKE EV1 EV2;
   destruct (classify_cmp tya tyb). 
-- left; intros. inv MAKE. eapply make_cmp_ptr_correct; eauto. 
-- left; intros. inv MAKE. destruct vb; InvEval; eauto using make_cmp_ptr_correct, make_ptrofs_of_int_correct. 
-- left; intros. inv MAKE. destruct va; InvEval; eauto using make_cmp_ptr_correct, make_ptrofs_of_int_correct.
-- left; intros. inv MAKE. destruct vb; InvEval; eauto using make_cmp_ptr_correct, make_ptrofs_of_int64_correct.
-- left; intros. inv MAKE. destruct va; InvEval; eauto using make_cmp_ptr_correct, make_ptrofs_of_int64_correct.
-- eapply make_binarith_correct; eauto; intros; auto.
+-  intros. inv MAKE. eapply make_cmp_ptr_correct; eauto. 
+-  intros. inv MAKE. destruct vb; InvEval; eauto using make_cmp_ptr_correct, make_ptrofs_of_int_correct. 
+-  intros. inv MAKE. destruct va; InvEval; eauto using make_cmp_ptr_correct, make_ptrofs_of_int_correct.
+-  intros. inv MAKE. destruct vb; InvEval; eauto using make_cmp_ptr_correct, make_ptrofs_of_int64_correct.
+-  intros. inv MAKE. destruct va; InvEval; eauto using make_cmp_ptr_correct, make_ptrofs_of_int64_correct.
+-  eapply make_binarith_correct; eauto; intros; auto.
 Qed.
 
 Lemma transl_unop_correct:
@@ -1081,8 +1081,7 @@ Lemma transl_binop_correct:
   sem_binary_operation prog.(prog_comp_env) op va tya vb tyb m = Some v ->
   eval_expr ge e le m tid ne1 a etrc1 va ->
   eval_expr ge e le m tid ne2 b etrc2 vb ->
-  ((ne1 <= ne2)%nat -> eval_expr ge e le m tid ne2 c (etrc1 ++ etrc2) v) \/
-  ((ne2 <= ne1)%nat -> eval_expr ge e le m tid ne1 c (etrc2 ++ etrc1) v).
+  ((ne1 <= ne2)%nat -> eval_expr ge e le m tid ne2 c (etrc1 ++ etrc2) v). 
 Proof.
   intros. destruct op; simpl in *. 
   eapply make_add_correct; eauto.
@@ -1093,8 +1092,8 @@ Proof.
   eapply make_and_correct; eauto.
   eapply make_or_correct; eauto.
   eapply make_xor_correct; eauto.
-  left. intros. eapply make_shl_correct; eauto. 
-  left. intros. eapply make_shr_correct; eauto. 
+  eapply make_shl_correct; eauto. 
+  eapply make_shr_correct; eauto. 
   eapply make_cmp_correct; eauto.
   eapply make_cmp_correct; eauto.
   eapply make_cmp_correct; eauto.
@@ -1120,53 +1119,32 @@ Proof.
   unfold first_bit; destruct Archi.big_endian; lia.
 Qed.
 
-Lemma make_load_correct:
-  forall tid ne etrc addr ty bf code b ofs v e le m,
-  make_load addr ty bf = OK code ->
+Lemma make_load_correct_full_value :
+  forall tid ne etrc addr ty code b ofs v e le m,
+  access_is_by_value (access_mode ty) = true -> 
+  make_load addr ty Full = OK code ->
   eval_expr ge e le m tid ne addr etrc (Vptr b ofs) ->
-  deref_loc ty m b ofs bf v ->
-  (* let Eid := Events.ThreadEvent tid ne in 
-  let exec := mkEEvent Eid (Events.Aload false Events.Opln (Vptr b ofs) v) ∅ ∅ ∅ in  *)
-  (* (etrc ++ (exec::nil)) *)
-  exists ne' etrc', (ne <= ne')%nat /\ eval_expr ge e le m tid ne' code etrc' v. 
-Proof. 
-  unfold make_load; intros until m; intros MKLOAD EVEXP DEREF. 
-  inv DEREF. 
-- (* scalar *)
-  rewrite H in MKLOAD. inv MKLOAD.
-  pose (Eid := Events.ThreadEvent tid ne). 
-  pose (exec := mkEEvent Eid (Events.Aload false Events.Opln (Vptr b ofs) v) ∅ ∅ ∅).  
-  exists (ne + 1)%nat, (etrc ++ (exec::nil)). split. lia.      
-  apply eval_Eload; auto. 
-- (* by reference *)
-  rewrite H in MKLOAD. inv MKLOAD. exists ne, etrc. split. lia. auto. 
-- (* by copy *)
-  rewrite H in MKLOAD. inv MKLOAD. exists ne, etrc. split. lia. auto.
-- (* by bitfield *)
-  inv H. 
-  unfold make_extract_bitfield in MKLOAD. unfold bitfield_extract. 
-  exploit (first_bit_range sz pos width); eauto. lia. intros [A1 A2]. 
-  set (amount1 := Int.repr (Int.zwordsize - first_bit sz pos width - width)) in MKLOAD.
-  set (amount2 := Int.repr (Int.zwordsize - width)) in MKLOAD. 
-  destruct (zle 0 pos && zlt 0 width && zle (pos + width) (bitsize_carrier sz)); inv MKLOAD. 
-  set (e1 := Eload (chunk_for_carrier sz) addr). 
-  set (Eid := Events.ThreadEvent tid ne). 
-  set (exec := mkEEvent Eid (Events.Aload false Events.Opln (Vptr b ofs) (Vint c)) ∅ ∅ ∅). 
-  assert (E1: eval_expr ge e le m tid (ne + 1)%nat e1 (etrc ++ (exec::nil)) (Vint c)) by (econstructor; eauto). 
-  set (e2 := Ebinop Oshl e1 (make_intconst amount1)). 
-  assert (E2: eval_expr ge e le m tid (ne + 1)%nat e2 ((etrc ++ (exec::nil)) ++ EE0) (Vint (Int.shl c amount1))). 
-  { econstructor; eauto using make_intconst_correct. cbn. 
-    unfold amount1 at 1; rewrite int_ltu_true by lia. auto. } 
-  exists (ne + 1)%nat, (((etrc ++ exec::nil) ++ EE0) ++ EE0). 
-  split. lia.  
-  econstructor; eauto using make_intconst_correct. 
-  destruct (Ctypes.intsize_eq sz IBool || Ctypes.signedness_eq sg Unsigned); cbn. 
-  + unfold amount2 at 1; rewrite int_ltu_true by lia. 
-    rewrite Int.unsigned_bitfield_extract_by_shifts by lia. auto.
-  + unfold amount2 at 1; rewrite int_ltu_true by lia. 
-    rewrite Int.signed_bitfield_extract_by_shifts by lia. auto.
-Qed.
+  deref_loc ty m b ofs Full v ->
+  let Eid := Events.ThreadEvent tid ne in  
+  let exec := mkEEvent Eid (Events.Aload false Events.Opln (Vptr b ofs) v) ∅ ∅ ∅ in  
+  eval_expr ge e le m tid (ne+1)%nat code ( etrc ++ exec::nil) v.
+Proof.     
+  unfold make_load; intros until m; intros MKLOAD ACCMODE EVEXP DEREF. 
+  inv DEREF; destruct (access_mode ty); simpl in MKLOAD; inversion MKLOAD; inversion ACCMODE; inversion H; subst; intros.   
+  econstructor; eauto with cshm.   
+Qed. 
 
+Lemma make_load_correct_full :
+  forall tid ne etrc addr ty code b ofs v e le m,
+  access_is_by_value (access_mode ty) = false -> 
+  make_load addr ty Full = OK code ->
+  eval_expr ge e le m tid ne addr etrc (Vptr b ofs) ->
+  deref_loc ty m b ofs Full v ->
+  eval_expr ge e le m tid ne code etrc v.
+Proof.     
+  unfold make_load; intros until m; intros MKLOAD ACCMODE EVEXP DEREF. 
+  inv DEREF; destruct (access_mode ty); simpl in MKLOAD; inversion MKLOAD; inversion ACCMODE; inversion H; subst; intros; eauto.   
+Qed. 
 
 Lemma make_store_bitfield_correct: 
   forall tid ne1 ne2 etrc1 etrc2 f sz sg pos width dst src ty k e le m b ofs v m' s,
@@ -1538,8 +1516,8 @@ Proof.
   rewrite (transl_alignof _ _ _ _ LINK EQ). apply make_ptrofsconst_correct.
 - (* rvalue out of lvalue *)
   exploit transl_expr_lvalue; eauto. intros [tb [TRLVAL MKLOAD]].
-  apply H0 in TRLVAL; destruct TRLVAL. 
-  eapply make_load_correct; eauto.
+  apply H0 in TRLVAL; destruct TRLVAL.    
+  apply expr_. eauto.
 - (* var local *)
   exploit (me_local _ _ MENV); eauto. intros EQ.
   split; auto. econstructor. eapply eval_var_addr_local. eauto.

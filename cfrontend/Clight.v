@@ -404,12 +404,18 @@ Inductive eval_expr: Events.thread_id -> nat -> expr -> exec_trace -> val -> Pro
   | eval_Ealignof: forall tid ne ty1 ty,
       eval_expr tid ne (Ealignof ty1 ty) EE0 (Vptrofs (Ptrofs.repr (alignof ge ty1)))
   (* This is where reads happen. *)
-  | eval_Elvalue: forall tid ne etrc a loc ofs bf v,
+  | eval_Elvalue_load: forall tid ne etrc a loc ofs bf v,
       eval_lvalue tid ne a etrc loc ofs bf ->
+      access_is_by_value (access_mode (typeof a)) = true -> 
       deref_loc (typeof a) m loc ofs bf v ->
       let Eid := Events.ThreadEvent tid ne in  
       let exec := mkEEvent Eid (Events.Aload false Events.Opln (Vptr loc ofs) v) ∅ ∅ ∅ in 
       eval_expr tid (ne + 1) a (etrc ++ (exec::nil))  v
+  | eval_Elvalue: forall tid ne etrc a loc ofs bf v,
+      eval_lvalue tid ne a etrc loc ofs bf ->
+      access_is_by_value (access_mode (typeof a)) = false ->   
+      deref_loc (typeof a) m loc ofs bf v ->
+      eval_expr tid ne a etrc v
 
 (** [eval_lvalue ge e m a b ofs] defines the evaluation of expression [a]
   in l-value position.  The result is the memory location [b, ofs]

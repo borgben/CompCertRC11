@@ -919,6 +919,12 @@ Definition access_mode (ty: type) : mode :=
   | Tunion _ _ => By_copy
 end.
 
+Definition access_is_by_value (m: mode): bool := 
+  match m with 
+  | By_value _ => true
+  | _ => false 
+  end. 
+
 (** For the purposes of the semantics and the compiler, a type denotes
   a volatile access if it carries the [volatile] attribute and it is
   accessed by value. *)
