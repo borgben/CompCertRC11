@@ -1146,6 +1146,31 @@ Proof.
   inv DEREF; destruct (access_mode ty); simpl in MKLOAD; inversion MKLOAD; inversion ACCMODE; inversion H; subst; intros; eauto.   
 Qed. 
 
+Lemma make_load_correct_bitfield:
+  forall tid ne etrc addr ty code b ofs v e le m sz sg pos width,
+  make_load addr ty (Bits sz sg pos width) = OK code ->
+  eval_expr ge e le m tid ne addr etrc (Vptr b ofs) ->
+  deref_loc ty m b ofs (Bits sz sg pos width) v ->
+  let Eid := Events.ThreadEvent tid ne in  
+  let exec := mkEEvent Eid (Events.Aload false Events.Opln (Vptr b ofs) v) ∅ ∅ ∅ in  
+  eval_expr ge e le m tid (ne+1)%nat code ( etrc ++ exec::nil) v.
+  Proof.
+    intros until m.
+    intros sz sg pos width MKLOAD EVEXP DEREF. intros.  
+    unfold make_load in MKLOAD;   
+    inv DEREF. inv H4. unfold make_extract_bitfield in MKLOAD. unfold bitfield_extract. 
+    exploit (first_bit_range sz pos width); eauto. lia. intros [A1 A2]. 
+    set (amount1 := Int.repr (Int.zwordsize - first_bit sz pos width - width)) in MKLOAD.
+    set (amount2 := Int.repr (Int.zwordsize - width)) in MKLOAD. 
+    destruct (zle 0 pos && zlt 0 width && zle (pos + width) (bitsize_carrier sz)); inv MKLOAD. 
+    replace (etrc ++ exec::nil) with ((etrc ++ exec::nil) ++ EE0) by ( apply exec_trace_ee0_r).   
+    econstructor.   replace (etrc ++ exec::nil) with ((etrc ++ exec::nil) ++ EE0) by ( apply exec_trace_ee0_r).   
+    econstructor. econstructor; eauto with cshm. simpl. simpl in H3; eauto with cshm. unfold bitfield_extract. rewrite H3.    
+    destruct (Ctypes.intsize_eq sz IBool || Ctypes.signedness_eq sg Unsigned); cbn.   
+  + rewrite Int.unsigned_bitfield_extract_by_shifts by lia. auto. 
+  + unfold amount2 at 1; rewrite int_ltu_true by lia. 
+    rewrite Int.signed_bitfield_extract_by_shifts by lia. auto.
+
 Lemma make_store_bitfield_correct: 
   forall tid ne1 ne2 etrc1 etrc2 f sz sg pos width dst src ty k e le m b ofs v m' s,
   eval_expr ge e le m tid ne1 dst etrc1 (Vptr b ofs) ->
