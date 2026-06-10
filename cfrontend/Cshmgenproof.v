@@ -1158,7 +1158,7 @@ Lemma make_load_correct_bitfield:
     intros until m.
     intros sz sg pos width MKLOAD EVEXP DEREF. intros.  
     unfold make_load in MKLOAD;   
-    inv DEREF. inv H4. unfold make_extract_bitfield in MKLOAD. unfold bitfield_extract. 
+    inv DEREF. inversion H4. subst. unfold make_extract_bitfield in MKLOAD. unfold bitfield_extract. 
     exploit (first_bit_range sz pos width); eauto. lia. intros [A1 A2]. 
     set (amount1 := Int.repr (Int.zwordsize - first_bit sz pos width - width)) in MKLOAD.
     set (amount2 := Int.repr (Int.zwordsize - width)) in MKLOAD. 
