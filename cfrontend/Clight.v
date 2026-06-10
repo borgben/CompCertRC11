@@ -404,17 +404,24 @@ Inductive eval_expr: Events.thread_id -> nat -> expr -> exec_trace -> val -> Pro
   | eval_Ealignof: forall tid ne ty1 ty,
       eval_expr tid ne (Ealignof ty1 ty) EE0 (Vptrofs (Ptrofs.repr (alignof ge ty1)))
   (* This is where reads happen. *)
-  | eval_Elvalue_load: forall tid ne etrc a loc ofs bf v,
-      eval_lvalue tid ne a etrc loc ofs bf ->
+  | eval_Elvalue_load: forall tid ne etrc a loc ofs v,
+      eval_lvalue tid ne a etrc loc ofs Full ->
       access_is_by_value (access_mode (typeof a)) = true -> 
-      deref_loc (typeof a) m loc ofs bf v ->
+      deref_loc (typeof a) m loc ofs Full v ->
       let Eid := Events.ThreadEvent tid ne in  
       let exec := mkEEvent Eid (Events.Aload false Events.Opln (Vptr loc ofs) v) ∅ ∅ ∅ in 
       eval_expr tid (ne + 1) a (etrc ++ (exec::nil))  v
-  | eval_Elvalue: forall tid ne etrc a loc ofs bf v,
-      eval_lvalue tid ne a etrc loc ofs bf ->
+  | eval_Elvalue_bf: forall tid ne etrc a loc ofs v c sz sg pos width,
+      Mem.loadv (chunk_for_carrier sz) m (Vptr loc ofs) = Some (Vint c) ->  
+      eval_lvalue tid ne a etrc loc ofs (Bits sz sg pos width) ->
+      deref_loc (typeof a) m loc ofs (Bits sz sg pos width) v ->
+      let Eid := Events.ThreadEvent tid ne in  
+      let exec := mkEEvent Eid (Events.Aload false Events.Opln (Vptr loc ofs) (Vint c)) ∅ ∅ ∅ in 
+      eval_expr tid (ne + 1) a (etrc ++ (exec::nil))  v
+  | eval_Elvalue: forall tid ne etrc a loc ofs v,
+      eval_lvalue tid ne a etrc loc ofs Full ->
       access_is_by_value (access_mode (typeof a)) = false ->   
-      deref_loc (typeof a) m loc ofs bf v ->
+      deref_loc (typeof a) m loc ofs Full v ->
       eval_expr tid ne a etrc v
 
 (** [eval_lvalue ge e m a b ofs] defines the evaluation of expression [a]
@@ -461,9 +468,9 @@ Inductive eval_exprlist: Events.thread_id -> nat -> list expr -> list type -> ex
   | eval_Econs:   forall tid ne1 ne2 trc1 trc2 a bl ty tyl v1 v2 vl,
       eval_expr tid ne1 a trc1 v1 ->
       sem_cast v1 (typeof a) ty m = Some v2 ->
+      (ne1 <= ne2)%nat -> 
       eval_exprlist tid ne2 bl tyl trc2 vl ->
       eval_exprlist tid ne2 (a :: bl) (ty :: tyl) (trc1 ++ trc2) (v2 :: vl).
-
 End EXPR.
 
 (** ** Transition semantics for statements and functions *)

@@ -1147,45 +1147,39 @@ Proof.
 Qed. 
 
 Lemma make_load_correct_bitfield:
-  forall tid ne etrc addr ty code b ofs v e le m sz sg pos width,
+  forall tid ne etrc addr ty code b ofs c v e le m sz sg pos width,
+  Mem.loadv (chunk_for_carrier sz) m (Vptr b ofs) = Some (Vint c) -> 
   make_load addr ty (Bits sz sg pos width) = OK code ->
   eval_expr ge e le m tid ne addr etrc (Vptr b ofs) ->
   deref_loc ty m b ofs (Bits sz sg pos width) v ->
   let Eid := Events.ThreadEvent tid ne in  
-  let exec := mkEEvent Eid (Events.Aload false Events.Opln (Vptr b ofs) v) ∅ ∅ ∅ in  
+  let exec := mkEEvent Eid (Events.Aload false Events.Opln (Vptr b ofs) (Vint c)) ∅ ∅ ∅ in  
   eval_expr ge e le m tid (ne+1)%nat code ( etrc ++ exec::nil) v.
   Proof. 
-    intros until m.
-    intros sz sg pos width MKLOAD EVEXP DEREF. intros.  
-    unfold make_load in MKLOAD;   
-    inv DEREF. inversion H4. subst. unfold make_extract_bitfield in MKLOAD. unfold bitfield_extract. 
+    intros until m. 
+    intros sz sg pos width MEMLOAD MKLOAD EVEXP DEREF. intros.  
+    unfold make_load in MKLOAD.    
+    inv DEREF. inversion H4. subst. rewrite MEMLOAD in H3. inversion H3. unfold make_extract_bitfield in MKLOAD. unfold bitfield_extract. 
     exploit (first_bit_range sz pos width); eauto. lia. intros [A1 A2]. 
     set (amount1 := Int.repr (Int.zwordsize - first_bit sz pos width - width)) in MKLOAD.
     set (amount2 := Int.repr (Int.zwordsize - width)) in MKLOAD. 
     destruct (zle 0 pos && zlt 0 width && zle (pos + width) (bitsize_carrier sz)); inv MKLOAD;
     set (e1 := Eload (chunk_for_carrier sz) addr). 
-    assert (E1: eval_expr ge e le m tid (ne + 1)%nat e1 (etrc ++ (exec::nil)) (Vint c)). 
+    assert (E1: eval_expr ge e le m tid (ne + 1)%nat e1 (etrc ++ (exec::nil)) (Vint c0)). 
     {
-      econstructor. 
+      econstructor; eauto.  
     } 
     set (e2 := Ebinop Oshl e1 (make_intconst amount1)). 
-    assert (E2: eval_expr ge e le m tid (ne + 1)%nat e2 ((etrc ++ (exec::nil)) ++ EE0) (Vint (Int.shl c amount1))). 
+    assert (E2: eval_expr ge e le m tid (ne + 1)%nat e2 ((etrc ++ (exec::nil)) ++ EE0) (Vint (Int.shl c0 amount1))). 
   { econstructor; eauto using make_intconst_correct. cbn. 
     unfold amount1 at 1; rewrite int_ltu_true by lia. auto. }  
     replace (etrc ++ exec::nil) with (((etrc ++ exec::nil) ++ EE0) ++ EE0) by (rewrite exec_trace_ee0_r; apply exec_trace_ee0_r ).      
-    econstructor; eauto using make_intconst_correct. econstructor. econstructor. eauto.   
-  destruct (Ctypes.intsize_eq sz IBool || Ctypes.signedness_eq sg Unsigned); cbn. 
-  + unfold amount2 at 1; rewrite int_ltu_true by lia. 
+    econstructor; eauto using make_intconst_correct. destruct (Ctypes.intsize_eq sz IBool || Ctypes.signedness_eq sg Unsigned); cbn. 
+  + unfold amount2 at 1; rewrite int_ltu_true by lia.    
     rewrite Int.unsigned_bitfield_extract_by_shifts by lia. auto.
   + unfold amount2 at 1; rewrite int_ltu_true by lia. 
     rewrite Int.signed_bitfield_extract_by_shifts by lia. auto. 
-    econstructor.   replace (etrc ++ exec::nil) with ((etrc ++ exec::nil) ++ EE0) by ( apply exec_trace_ee0_r).   
-    econstructor. econstructor; eauto with cshm. simpl. simpl in H3; eauto with cshm. unfold bitfield_extract. rewrite H3.    
-    destruct (Ctypes.intsize_eq sz IBool || Ctypes.signedness_eq sg Unsigned); cbn.   
-  + rewrite Int.unsigned_bitfield_extract_by_shifts by lia. auto. 
-  + unfold amount2 at 1; rewrite int_ltu_true by lia. 
-    rewrite Int.signed_bitfield_extract_by_shifts by lia. auto.
-
+  Qed. 
 Lemma make_store_bitfield_correct: 
   forall tid ne1 ne2 etrc1 etrc2 f sz sg pos width dst src ty k e le m b ofs v m' s,
   eval_expr ge e le m tid ne1 dst etrc1 (Vptr b ofs) ->
@@ -1557,7 +1551,13 @@ Proof.
 - (* rvalue out of lvalue *)
   exploit transl_expr_lvalue; eauto. intros [tb [TRLVAL MKLOAD]].
   apply H0 in TRLVAL; destruct TRLVAL.    
-  apply expr_. eauto.
+  eapply make_load_correct_full_value; eauto.  
+- exploit transl_expr_lvalue; eauto. intros [tb [TRLVAL MKLOAD]]. 
+  apply H1 in TRLVAL; destruct TRLVAL. 
+  eapply make_load_correct_bitfield; eauto.
+- exploit transl_expr_lvalue; eauto. intros [tb [TRLVAL MKLOAD]]. 
+  apply H0 in TRLVAL; destruct TRLVAL. 
+  eapply make_load_correct_full; eauto.  
 - (* var local *)
   exploit (me_local _ _ MENV); eauto. intros EQ.
   split; auto. econstructor. eapply eval_var_addr_local. eauto.
@@ -1576,9 +1576,11 @@ Proof.
   assert (bf' = bf) by (unfold ge in *; simpl in *; congruence).
   subst x0 bf'. split; auto.
   destruct Archi.ptr64 eqn:SF.
-+ eapply eval_Ebinop; eauto using make_longconst_correct.
-  simpl. rewrite SF. apply f_equal. apply f_equal. apply f_equal. auto with ptrofs.
-+ eapply eval_Ebinop; eauto using make_intconst_correct.
++ replace (etrc) with (etrc ++ EE0) by (apply exec_trace_ee0_r). 
+  eapply eval_Ebinop; eauto using make_longconst_correct.
+  simpl. rewrite SF. apply f_equal. apply f_equal. apply f_equal. auto with ptrofs. 
++ replace (etrc) with (etrc ++ EE0) by (apply exec_trace_ee0_r). 
+  eapply eval_Ebinop; eauto using make_intconst_correct.
   simpl. rewrite SF. apply f_equal. apply f_equal. apply f_equal. auto with ptrofs.
 - (* field union *)
   unfold make_field_access in EQ0. rewrite H1 in EQ0.
@@ -1589,49 +1591,51 @@ Proof.
   assert (bf' = bf) by (unfold ge in *; simpl in *; congruence).
   subst x0 bf'. split; auto.
   destruct Archi.ptr64 eqn:SF.
-+ eapply eval_Ebinop; eauto using make_longconst_correct.
++ replace (etrc) with (etrc ++ EE0) by (apply exec_trace_ee0_r). 
+  eapply eval_Ebinop; eauto using make_longconst_correct.
   simpl. rewrite SF. apply f_equal. apply f_equal. apply f_equal. auto with ptrofs.
-+ eapply eval_Ebinop; eauto using make_intconst_correct.
++ replace (etrc) with (etrc ++ EE0) by (apply exec_trace_ee0_r). 
+  eapply eval_Ebinop; eauto using make_intconst_correct.
   simpl. rewrite SF. apply f_equal. apply f_equal. apply f_equal. auto with ptrofs.
 Qed.
 
 Lemma transl_expr_correct:
-   forall a v,
-   Clight.eval_expr ge e le m a v ->
+   forall tid ne a etrc v,
+   Clight.eval_expr ge e le m tid ne a etrc v ->
    forall ta, transl_expr cunit.(prog_comp_env) a = OK ta ->
-   Csharpminor.eval_expr tge te le m ta v.
+   Csharpminor.eval_expr tge te le m tid ne ta etrc v.
 Proof (proj1 transl_expr_lvalue_correct).
 
 Lemma transl_lvalue_correct:
-   forall a b ofs bf,
-   Clight.eval_lvalue ge e le m a b ofs bf ->
+   forall tid ne  a etrc b ofs bf,
+   Clight.eval_lvalue ge e le m tid ne a etrc b ofs bf ->
    forall ta bf', transl_lvalue cunit.(prog_comp_env) a = OK (ta, bf') ->
-   bf = bf' /\ Csharpminor.eval_expr tge te le m ta (Vptr b ofs).
+   bf = bf' /\ Csharpminor.eval_expr tge te le m tid ne ta etrc (Vptr b ofs).
 Proof (proj2 transl_expr_lvalue_correct).
 
 Lemma transl_arglist_correct:
-  forall al tyl vl,
-  Clight.eval_exprlist ge e le m al tyl vl ->
+  forall tid ne etrc al tyl vl,
+  Clight.eval_exprlist ge e le m tid ne al tyl etrc vl ->
   forall tal, transl_arglist cunit.(prog_comp_env) al tyl = OK tal ->
-  Csharpminor.eval_exprlist tge te le m tal vl.
-Proof.
-  induction 1; intros.
-  monadInv H. constructor.
-  monadInv H2. constructor.
-  eapply make_cast_correct; eauto. eapply transl_expr_correct; eauto. auto.
+  Csharpminor.eval_exprlist tge te le m tid ne tal etrc vl.
+Proof. 
+  induction 1; intros. 
+  monadInv H. constructor. 
+  monadInv H3. eapply eval_Econs. eauto.    
+  eapply make_cast_correct; eauto. eapply transl_expr_correct; eauto. auto. assumption.  
 Qed.
 
 Lemma transl_arglist_typed:
-  forall al tyl vl,
-  Clight.eval_exprlist ge e le m al tyl vl ->
+  forall tid ne al tyl  etrc vl,
+  Clight.eval_exprlist ge e le m tid ne al tyl  etrc vl ->
   Val.has_argtype_list vl (List.map argtype_of_type tyl).
 Proof.
   induction 1; intros; simpl; constructor; eauto using val_casted_has_argtype, cast_val_is_casted.
 Qed.
 
 Lemma typlist_of_arglist_eq:
-  forall al tyl vl,
-  Clight.eval_exprlist ge e le m al tyl vl ->
+  forall tid ne etrc al tyl vl,
+  Clight.eval_exprlist ge e le m tid ne al tyl etrc vl ->
   typlist_of_arglist al tyl = List.map argtype_of_type tyl.
 Proof.
   induction 1; simpl.
@@ -1667,7 +1671,7 @@ Inductive match_transl: stmt -> cont -> stmt -> cont -> Prop :=
 Lemma match_transl_step:
   forall ts tk ts' tk' f te le m,
   match_transl (Sblock ts) tk ts' tk' ->
-  star step tge (State f ts' tk' te le m) E0 (State f ts (Kblock tk) te le m).
+  star step tge (TState f ts' tk' te le m) E0 (TState f ts (Kblock tk) te le m). 
 Proof.
   intros. inv H.
   apply star_one. constructor.
