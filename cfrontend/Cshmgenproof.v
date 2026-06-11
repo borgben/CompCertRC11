@@ -1668,7 +1668,7 @@ Inductive match_transl: stmt -> cont -> stmt -> cont -> Prop :=
   | match_transl_1: forall ts tk,
       match_transl (Sblock ts) tk ts (Kblock tk).
 
-Lemma match_transl_step:
+(* Lemma match_transl_step:
   forall ts tk ts' tk' f te le m,
   match_transl (Sblock ts) tk ts' tk' ->
   star step tge (TState f ts' tk' te le m) E0 (TState f ts (Kblock tk) te le m). 
@@ -1676,7 +1676,7 @@ Proof.
   intros. inv H.
   apply star_one. constructor.
   apply star_refl.
-Qed.
+Qed. *)
 
 Inductive match_cont: composite_env -> type -> nat -> nat -> Clight.cont -> Csharpminor.cont -> Prop :=
   | match_Kstop: forall ce tyret nbrk ncnt,
@@ -1719,13 +1719,13 @@ Inductive match_cont: composite_env -> type -> nat -> nat -> Clight.cont -> Csha
       transl_function cu.(prog_comp_env) f = OK tf ->
       match_env e te ->
       match_cont cu.(prog_comp_env) (Clight.fn_return f) nbrk' ncnt' k tk ->
-      (forall v e le m, wt_val v tyret -> le!id = Some v -> eval_expr tge e le m a v) ->
+      (forall tid ne etrc v e le m, wt_val v tyret -> le!id = Some v -> eval_expr tge e le m tid ne a etrc v) ->
       match_cont ce tyret nbrk ncnt
                  (Clight.Kcall (Some id) f e le k)
                  (Kcall (Some id) tf te le (Kseq (Sset id a) tk)).
 
-Inductive match_states: Clight.state -> Csharpminor.state -> Prop :=
-  | match_state:
+Inductive match_thread_states: Clight.thread_state -> Csharpminor.thread_state -> Prop :=
+  | match_tstate:
       forall f nbrk ncnt s k e le m tf ts tk te ts' tk' cu
           (LINK: linkorder cu prog)
           (TRF: transl_function cu.(prog_comp_env) f = OK tf)
@@ -1733,9 +1733,9 @@ Inductive match_states: Clight.state -> Csharpminor.state -> Prop :=
           (MTR: match_transl ts tk ts' tk')
           (MENV: match_env e te)
           (MK: match_cont cu.(prog_comp_env) (Clight.fn_return f) nbrk ncnt k tk),
-      match_states (Clight.State f s k e le m) (State tf ts' tk' te le m)
+      match_thread_states (Clight.TState f s k e le m) (TState tf ts' tk' te le m)
   
-  | match_callstate:
+  | match_tcallstate:
       forall fd args k m tfd tk targs tres cconv cu ce
           (LINK: linkorder cu prog)
           (TR: match_fundef cu fd tfd)
@@ -1743,24 +1743,32 @@ Inductive match_states: Clight.state -> Csharpminor.state -> Prop :=
           (ISCC: Clight.is_call_cont k)
           (TY: type_of_fundef fd = Tfunction targs tres cconv)
           (CASTED: Val.has_argtype_list args (List.map argtype_of_type targs)),
-      match_states (Clight.Callstate fd args k m) (Callstate tfd args tk m)
+      match_thread_states (Clight.TCallstate fd args k m) (TCallstate tfd args tk m)
   
-  | match_returnstate:
+  | match_treturnstate:
       forall res tres k m tk ce
           (MK: match_cont ce tres 0%nat 0%nat k tk)
           (WT: wt_val res tres),
-      match_states (Clight.Returnstate res k m) (Returnstate res tk m).
+      match_thread_states (Clight.TReturnstate res k m) (TReturnstate res tk m).
 
-Remark match_states_skip:
+Remark match_thread_states_skip:
   forall f e le te nbrk ncnt k tf tk m cu,
   linkorder cu prog ->
   transl_function cu.(prog_comp_env) f = OK tf ->
   match_env e te ->
   match_cont cu.(prog_comp_env) (Clight.fn_return f) nbrk ncnt k tk ->
-  match_states (Clight.State f Clight.Sskip k e le m) (State tf Sskip tk te le m).
+  match_thread_states (Clight.TState f Clight.Sskip k e le m) (TState tf Sskip tk te le m).
 Proof.
   intros. econstructor; eauto. simpl; reflexivity. constructor.
 Qed.
+
+Inductive match_states: Clight.State -> Csharpminor.State -> Prop := 
+  | match_state: 
+      forall tid (s1:Clight.State) (s2:Csharpminor.State) ts1 ts2, 
+      Some ts1 =  PTree.get tid s1.(Clight.Sthreads) -> 
+      Some ts2 =  PTree.get tid s2.(Sthreads) -> 
+      match_thread_states ts1 ts2 -> 
+      match_states s1 s2. 
 
 (** Commutation between label resolution and compilation *)
 
@@ -1849,11 +1857,16 @@ Proof.
   exists x; exists tk; exists nbrk; exists ncnt; auto.
   eapply transl_find_label; eauto.
 - (* goto *)
-  auto.
+  auto. 
+
+ (*  *)
+- (* nil *)
+  auto. 
+- auto. 
+- auto. 
 
 * intro ls; case ls; intros; monadInv TR; simpl.
-- (* nil *)
-  auto.
+- auto.     
 - (* cons *)
   exploit (transl_find_label s nbrk ncnt (Clight.Kseq (seq_of_labeled_statement l) k)); eauto.
   econstructor; eauto. apply transl_lbl_stmt_2; eauto.
@@ -1897,11 +1910,10 @@ Lemma transl_step:
   forall S1 t S2, Clight.step2 ge S1 t S2 ->
   forall T1, match_states S1 T1 ->
   exists T2, plus step tge T1 t T2 /\ match_states S2 T2.
-Proof.
-  induction 1; intros T1 MST; inv MST.
-
+Proof. 
+  destruct 1. induction H1. intros T1 MST; inv MST; inv H9.   
 - (* assign *)
-  monadInv TR.
+  monadInv TR. 
   assert (SAME: ts' = ts /\ tk' = tk).
   { inversion MTR. auto.
     subst ts. unfold make_store, make_memcpy in EQ3.
@@ -1910,7 +1922,7 @@ Proof.
     unfold make_store_bitfield in EQ3.
     destruct (zle 0 pos && zlt 0 width && zle (pos + width) (bitsize_carrier sz));
     monadInv EQ3; auto.
-  }
+  } 
   destruct SAME; subst ts' tk'.
   exploit transl_lvalue_correct; eauto. intros [A B]; subst x0.
   econstructor; split.
