@@ -39,75 +39,83 @@ Variable state: Type.
   captures the observable events possibly generated during the
   transition. *)
 
-Variable step: genv -> state -> trace -> state -> Prop.
+Variable step: genv -> state -> trace -> exec_trace -> state -> Prop.
 
 (** No transitions: stuck state *)
 
 Definition nostep (ge: genv) (s: state) : Prop :=
-  forall t s', ~(step ge s t s').
+  forall t etrc s', ~(step ge s t etrc s').
 
 (** Zero, one or several transitions.  Also known as Kleene closure,
     or reflexive transitive closure. *)
 
-Inductive star (ge: genv): state -> trace -> state -> Prop :=
+Inductive star (ge: genv): state -> trace -> exec_trace -> state -> Prop :=
   | star_refl: forall s,
-      star ge s E0 s
-  | star_step: forall s1 t1 s2 t2 s3 t,
-      step ge s1 t1 s2 -> star ge s2 t2 s3 -> t = t1 ** t2 ->
-      star ge s1 t s3.
+      star ge s E0 EE0 s
+  | star_step: forall s1 t1 etrc1 s2 t2 etrc2 s3 t etrc,
+      step ge s1 t1 etrc1 s2 -> 
+      star ge s2 t2 etrc2 s3 -> 
+      t = t1 ** t2 ->
+      etrc = (etrc1 ++ etrc2) -> 
+      star ge s1 t etrc s3. 
 
 Lemma star_one:
-  forall ge s1 t s2, step ge s1 t s2 -> star ge s1 t s2.
+  forall ge s1 t etrc s2, step ge s1 t etrc s2 -> star ge s1 t etrc s2.
 Proof.
-  intros. eapply star_step; eauto. apply star_refl. traceEq.
+  intros. replace (etrc) with (etrc ++ EE0).  eapply star_step. eauto. eapply star_refl. traceEq. reflexivity.  apply exec_trace_ee0_r.  
 Qed.
 
 Lemma star_two:
-  forall ge s1 t1 s2 t2 s3 t,
-  step ge s1 t1 s2 -> step ge s2 t2 s3 -> t = t1 ** t2 ->
-  star ge s1 t s3.
+  forall ge s1 t1 etrc1 s2 t2 etrc2 s3 t,
+  step ge s1 t1 etrc1 s2 -> step ge s2 t2 etrc2 s3 -> t = t1 ** t2 ->
+  star ge s1 t (etrc1 ++ etrc2) s3. 
 Proof.
   intros. eapply star_step; eauto. apply star_one; auto.
 Qed.
 
 Lemma star_three:
-  forall ge s1 t1 s2 t2 s3 t3 s4 t,
-  step ge s1 t1 s2 -> step ge s2 t2 s3 -> step ge s3 t3 s4 -> t = t1 ** t2 ** t3 ->
-  star ge s1 t s4.
+  forall ge s1 t1 etrc1 s2 t2 etrc2 s3 t3 etrc3 s4 t,
+  step ge s1 t1 etrc1 s2 -> step ge s2 t2 etrc2 s3 -> step ge s3 t3 etrc3 s4 -> t = t1 ** t2 ** t3 ->
+  star ge s1 t (etrc1 ++ etrc2 ++ etrc3) s4.
 Proof.
   intros. eapply star_step; eauto. eapply star_two; eauto.
 Qed.
 
 Lemma star_four:
-  forall ge s1 t1 s2 t2 s3 t3 s4 t4 s5 t,
-  step ge s1 t1 s2 -> step ge s2 t2 s3 ->
-  step ge s3 t3 s4 -> step ge s4 t4 s5 -> t = t1 ** t2 ** t3 ** t4 ->
-  star ge s1 t s5.
+  forall ge s1 t1 etrc1 s2 t2 etrc2 s3 t3 etrc3 s4 t4 etrc4 s5 t,
+  step ge s1 t1 etrc1 s2 -> step ge s2 t2 etrc2 s3 ->
+  step ge s3 t3 etrc3 s4 -> step ge s4 t4 etrc4 s5 -> t = t1 ** t2 ** t3 ** t4 ->
+  star ge s1 t (etrc1 ++ etrc2 ++ etrc3 ++ etrc4) s5.
 Proof.
   intros. eapply star_step; eauto. eapply star_three; eauto.
 Qed.
 
 Lemma star_trans:
-  forall ge s1 t1 s2, star ge s1 t1 s2 ->
-  forall t2 s3 t, star ge s2 t2 s3 -> t = t1 ** t2 -> star ge s1 t s3.
-Proof.
-  induction 1; intros.
-  rewrite H0. simpl. auto.
-  eapply star_step; eauto. traceEq.
-Qed.
+  forall ge s1 t1 etrc1 s2, star ge s1 t1 etrc1 s2 ->
+  forall t2 etrc2 s3 t etrc, star ge s2 t2 etrc2 s3 -> t = t1 ** t2 -> etrc = etrc1 ++ etrc2 -> star ge s1 t etrc s3. 
+Proof. 
+  induction 1. intros.   
+  rewrite H0. rewrite H1. simpl. auto. 
+  intros.  eapply star_step;  eauto; subst. eauto. rewrite Eapp_assoc. reflexivity. 
+  rewrite app_assoc. reflexivity.    
+Qed. 
 
 Lemma star_left:
-  forall ge s1 t1 s2 t2 s3 t,
-  step ge s1 t1 s2 -> star ge s2 t2 s3 -> t = t1 ** t2 ->
-  star ge s1 t s3.
+  forall ge s1 t1 etrc1 s2 t2 etrc2 s3 t etrc,
+  step ge s1 t1 etrc1 s2 -> star ge s2 t2 etrc2 s3 -> 
+  t = t1 ** t2 ->
+  etrc = etrc1 ++ etrc2 -> 
+  star ge s1 t etrc s3.
 Proof star_step.
 
 Lemma star_right:
-  forall ge s1 t1 s2 t2 s3 t,
-  star ge s1 t1 s2 -> step ge s2 t2 s3 -> t = t1 ** t2 ->
-  star ge s1 t s3.
+  forall ge s1 t1 etrc1 s2 t2 etrc2 s3 t etrc,
+  star ge s1 t1 etrc1 s2 -> step ge s2 t2 etrc2 s3 -> 
+  t = t1 ** t2 ->
+  etrc = etrc1 ++ etrc2 -> 
+  star ge s1 t etrc s3.
 Proof.
-  intros. eapply star_trans. eauto. apply star_one. eauto. auto.
+  intros. eapply star_trans. eauto. apply star_one; eauto. auto. auto.   
 Qed.
 
 Lemma star_E0_ind:

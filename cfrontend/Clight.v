@@ -108,18 +108,19 @@ Inductive statement : Type :=
   | Sswitch : expr -> labeled_statements -> statement  (**r [switch] statement *)
   | Slabel : label -> statement -> statement
   | Sgoto : label -> statement
-  | Sfence: statement (** Fence statement *)
+  (* | Sfence: statement (** Fence statement *)
   | Sthreadcreate: expr -> expr -> statement (** Thread creation primitive *)
-  | Satomic: atomic_statement -> list type -> list expr -> statement (** Atomic Operation *)
+  | Satomic: atomic_statement -> list type -> list expr -> statement * Atomic Operation *)
+
 with labeled_statements : Type :=            (**r cases of a [switch] *)
   | LSnil: labeled_statements
   | LScons: option Z -> statement -> labeled_statements -> labeled_statements
                       (**r [None] is [default], [Some x] is [case x] *)
-with atomic_statement: Type := 
+(* with atomic_statement: Type := 
   | AScas : atomic_statement 
-  | ASinc : atomic_statement.  
+  | ASinc : atomic_statement.   *)
+. 
 (** The C loops are derived forms. *)
-
 Definition Swhile (e: expr) (s: statement) :=
   Sloop (Ssequence (Sifthenelse e Sskip Sbreak) s) Sskip.
 
@@ -184,10 +185,10 @@ Definition program := Ctypes.program function.
   and function pointers to their definitions.  (See module [Globalenvs].)
   It also contains a composite environment, used by type-dependent operations. *)
 
-Record genv := { genv_genv :> Genv.t fundef type; genv_cenv :> composite_env }.
+Record genv := { genv_genv :> Genv.t fundef type; genv_cenv :> composite_env}.
 
 Definition globalenv (p: program) :=
-  {| genv_genv := Genv.globalenv p; genv_cenv := p.(prog_comp_env) |}.
+  {| genv_genv := Genv.globalenv p; genv_cenv := p.(prog_comp_env) |}. 
 
 (** The local environment maps local variables to block references and
   types.  The current value of the variable is stored in the
@@ -389,10 +390,10 @@ Inductive eval_expr: Events.thread_id -> nat -> expr -> exec_trace -> val -> Pro
       eval_expr tid ne a etrc v1 ->
       sem_unary_operation op v1 (typeof a) m = Some v ->
       eval_expr tid ne (Eunop op a ty) etrc v
-  | eval_Ebinop: forall tid ne1 ne2 op a1 a2 etrc1 etrc2 ty v1 v2 v,
+  | eval_Ebinop: forall tid ne1 op a1 a2 etrc1 etrc2 ty v1 v2 v,
+      let ne2 := (ne1 + (length etrc2))%nat in 
       eval_expr tid ne1 a1 etrc1 v1 ->
       eval_expr tid ne2 a2 etrc2 v2 ->
-      (ne1 <= ne2)%nat -> 
       sem_binary_operation ge op v1 (typeof a1) v2 (typeof a2) m = Some v ->
       eval_expr tid ne2 (Ebinop op a1 a2 ty) (etrc1 ++ etrc2) v
   | eval_Ecast:  forall tid ne etrc a ty v1 v,
@@ -465,12 +466,12 @@ Combined Scheme eval_expr_lvalue_ind from eval_expr_ind2, eval_lvalue_ind2.
 Inductive eval_exprlist: Events.thread_id -> nat -> list expr -> list type -> exec_trace -> list val -> Prop :=
   | eval_Enil: forall tid ne, 
       eval_exprlist tid ne nil nil EE0 nil
-  | eval_Econs:   forall tid ne1 ne2 trc1 trc2 a bl ty tyl v1 v2 vl,
-      eval_expr tid ne1 a trc1 v1 ->
+  | eval_Econs:   forall tid ne1 etrc1 etrc2 a bl ty tyl v1 v2 vl,
+      let ne2 := (ne1 + (length etrc2))%nat in 
+      eval_expr tid ne1 a etrc1 v1 ->
       sem_cast v1 (typeof a) ty m = Some v2 ->
-      (ne1 <= ne2)%nat -> 
-      eval_exprlist tid ne2 bl tyl trc2 vl ->
-      eval_exprlist tid ne2 (a :: bl) (ty :: tyl) (trc1 ++ trc2) (v2 :: vl).
+      eval_exprlist tid ne2 bl tyl etrc2 vl ->
+      eval_exprlist tid ne2 (a :: bl) (ty :: tyl) (etrc1 ++ etrc2) (v2 :: vl).
 End EXPR.
 
 (** ** Transition semantics for statements and functions *)
@@ -511,6 +512,9 @@ Definition is_call_cont (k: cont) : Prop :=
 
 Inductive thread_state: Type :=
   | TState
+      (tid:Events.thread_id)
+      (ne:nat)
+      (mem_events:exec_trace)
       (f: function)
       (s: statement)
       (k: cont)
@@ -518,11 +522,17 @@ Inductive thread_state: Type :=
       (le: temp_env)
       (m: mem) : thread_state
   | TCallstate
+      (tid:Events.thread_id)
+      (ne:nat)
+      (mem_events:exec_trace)
       (fd: fundef)
       (args: list val)
       (k: cont)
       (m: mem) : thread_state
   | TReturnstate
+      (tid:Events.thread_id)
+      (ne:nat)
+      (mem_events:exec_trace)
       (res: val)
       (k: cont)
       (m: mem) : thread_state.
@@ -577,186 +587,197 @@ with find_label_ls (lbl: label) (sl: labeled_statements) (k: cont)
 Variable function_entry: function -> list val -> mem -> env -> temp_env -> mem -> Prop.
 
 (** Transition relation *)
-
-Inductive thread_step (tid: Events.thread_id): nat -> thread_state -> trace -> exec_trace -> thread_state -> Prop :=
+Inductive thread_step: thread_state -> trace  -> thread_state -> Prop :=
   
   (** This is a write to a location *)
-  | step_assign:  forall ne1 ne2 etrc1 etrc2 f a1 a2 k e le m loc ofs bf v2 v m',
-      eval_lvalue e le m tid ne1 a1 etrc2 loc ofs bf ->
+  | step_assign:  forall tid ne etrc etrc1 etrc2 f a1 a2 k e le m loc ofs bf v2 v m',
+      let ne1 := (ne + (length etrc1))%nat in 
+      let ne2 := (ne1 + (length etrc2))%nat in 
+      eval_lvalue e le m tid ne1 a1 etrc1 loc ofs bf ->
       eval_expr e le m tid ne2 a2 etrc2 v2 ->
-      (ne1 <= ne2)%nat ->
       sem_cast v2 (typeof a2) (typeof a1) m = Some v ->
       assign_loc ge (typeof a1) m loc ofs bf v m' ->
       let Eid := Events.ThreadEvent tid ne2 in  
-      let exec := mkEEvent Eid (Events.Astore Events.Xpln Events.Opln (Vptr loc ofs) v) ∅ ∅ ∅ in 
-      thread_step tid (ne2 + 1)%nat (TState f (Sassign a1 a2) k e le m)
-        E0 (etrc1 ++ etrc2 ++ (exec::nil)) (TState f Sskip k e le m')
+      let exec := mkEEvent Eid (Events.Astore Events.Xpln Events.Opln (Vptr loc ofs) v) ∅ ∅ ∅ in  
+      thread_step  (TState tid ne (etrc ++ etrc1 ++ etrc2 ++ (exec::nil)) f (Sassign a1 a2) k e le m)
+        E0  (TState tid (ne2 + 1)%nat (etrc ++ etrc1 ++ etrc2 ++ (exec::nil)) f Sskip k e le m')
   
   (** This is not a write to a location, its a logical tempvar local to a thread. *)
-  | step_set:   forall ne etrc f id a k e le m v,
-      eval_expr e le m tid ne a etrc v ->
-    thread_step tid ne (TState f (Sset id a) k e le m)
-        E0 etrc (TState f Sskip k e (PTree.set id v le) m)
+  | step_set: forall tid ne etrc etrc1 f id a k e le m v,
+    let ne1 := (ne + (length etrc1))%nat in 
+    eval_expr e le m tid ne1 a etrc1 v ->
+    thread_step (TState tid ne etrc f (Sset id a) k e le m)
+        E0  (TState tid ne1 (etrc ++ etrc1) f Sskip k e (PTree.set id v le) m)
   
   (** This is not directly a read or a write to a location. *)
-  | step_call: forall ne1 ne2 etrc1 etrc2 f optid a al k e le m tyargs tyres cconv vf vargs fd,
+  | step_call: forall tid ne etrc etrc1 etrc2 f optid a al k e le m tyargs tyres cconv vf vargs fd,
+      let ne1 := (ne + (length etrc1))%nat in 
+      let ne2 := (ne1 + (length etrc2))%nat in 
       classify_fun (typeof a) = fun_case_f tyargs tyres cconv ->
       eval_expr e le m tid ne1 a etrc1 vf ->
       eval_exprlist e le m tid ne2 al tyargs etrc2 vargs ->
-      (ne1 <= ne2)%nat -> 
       Genv.find_funct ge vf = Some fd ->
       type_of_fundef fd = Tfunction tyargs tyres cconv ->
-    thread_step tid ne2 (TState f (Scall optid a al) k e le m)
-        E0 (etrc1 ++ etrc2) (TCallstate fd vargs (Kcall optid f e le k) m)
+    thread_step (TState tid ne etrc f (Scall optid a al) k e le m)
+        E0  (TCallstate tid ne2 (etrc ++ etrc1 ++ etrc2) fd vargs (Kcall optid f e le k) m)
   
-  | step_builtin: forall ne etrc f optid ef tyargs al k e le m vargs t vres m',
-      eval_exprlist e le m tid ne al tyargs etrc vargs ->
-      external_call ef ge vargs m t vres m' ->
-    thread_step tid ne (TState f (Sbuiltin optid ef tyargs al) k e le m)
-         t etrc (TState f Sskip k e (set_opttemp optid vres le) m')
+  | step_builtin: forall tid ne etrc etrc1 f optid ef tyargs al k e le m vargs t vres m',
+    let ne1 := (ne + (length etrc1))%nat in  
+    eval_exprlist e le m tid ne1 al tyargs etrc1 vargs ->
+    external_call ef ge vargs m t vres m' ->
+    thread_step (TState tid ne etrc f (Sbuiltin optid ef tyargs al) k e le m)
+         t  (TState tid ne1 (etrc ++ etrc1) f Sskip k e (set_opttemp optid vres le) m')
 
-  | step_seq:  forall ne f s1 s2 k e le m,
-    thread_step tid ne (TState f (Ssequence s1 s2) k e le m)
-        E0 EE0 (TState f s1 (Kseq s2 k) e le m)
+  | step_seq:  forall tid ne etrc f s1 s2 k e le m,
+    thread_step (TState tid ne etrc f (Ssequence s1 s2) k e le m)
+        E0 (TState tid ne etrc f s1 (Kseq s2 k) e le m)
   
-  | step_skip_seq: forall ne f s k e le m,
-    thread_step tid ne (TState f Sskip (Kseq s k) e le m)
-        E0 EE0 (TState f s k e le m)
+  | step_skip_seq: forall tid ne etrc f s k e le m,
+    thread_step (TState tid ne etrc f Sskip (Kseq s k) e le m)
+        E0 (TState tid ne etrc f s k e le m)
   
-  | step_continue_seq: forall ne f s k e le m,
-    thread_step tid ne (TState f Scontinue (Kseq s k) e le m)
-        E0 EE0 (TState f Scontinue k e le m)
+  | step_continue_seq: forall tid ne etrc f s k e le m,
+    thread_step (TState tid ne etrc f Scontinue (Kseq s k) e le m)
+        E0 (TState tid ne etrc f Scontinue k e le m)
   
-  | step_break_seq: forall ne f s k e le m,
-    thread_step tid ne (TState f Sbreak (Kseq s k) e le m)
-        E0 EE0 (TState f Sbreak k e le m)
+  | step_break_seq: forall tid ne etrc f s k e le m,
+    thread_step (TState tid ne etrc f Sbreak (Kseq s k) e le m)
+        E0 (TState tid ne etrc f Sbreak k e le m)
 
-  | step_ifthenelse:  forall ne etrc f a s1 s2 k e le m v1 b,
-      eval_expr e le m tid ne a etrc v1 ->
-      bool_val v1 (typeof a) m = Some b ->
-    thread_step tid ne (TState f (Sifthenelse a s1 s2) k e le m)
-        E0 etrc (TState f (if b then s1 else s2) k e le m)
+  | step_ifthenelse:  forall tid ne etrc etrc1 f a s1 s2 k e le m v1 b,
+    let ne1 := (ne + (length etrc1))%nat in 
+    eval_expr e le m tid ne1 a etrc1 v1 ->
+    bool_val v1 (typeof a) m = Some b ->
+    thread_step (TState tid ne etrc f (Sifthenelse a s1 s2) k e le m)
+        E0 (TState tid ne1 (etrc ++ etrc1) f (if b then s1 else s2) k e le m)
 
-  | step_loop: forall ne f s1 s2 k e le m,
-    thread_step tid ne (TState f (Sloop s1 s2) k e le m)
-        E0 EE0 (TState f s1 (Kloop1 s1 s2 k) e le m)
+  | step_loop: forall tid ne etrc f s1 s2 k e le m,
+    thread_step (TState tid ne etrc f (Sloop s1 s2) k e le m)
+        E0 (TState tid ne etrc f s1 (Kloop1 s1 s2 k) e le m)
   
-  | step_skip_or_continue_loop1:  forall ne f s1 s2 k e le m x,
-      x = Sskip \/ x = Scontinue ->
-    thread_step tid ne (TState f x (Kloop1 s1 s2 k) e le m)
-        E0 EE0 (TState f s2 (Kloop2 s1 s2 k) e le m)
+  | step_skip_or_continue_loop1:  forall tid ne etrc f s1 s2 k e le m x,
+    x = Sskip \/ x = Scontinue ->
+    thread_step (TState tid ne etrc f x (Kloop1 s1 s2 k) e le m)
+    E0 (TState tid ne etrc f s2 (Kloop2 s1 s2 k) e le m)
   
-  | step_break_loop1:  forall ne f s1 s2 k e le m,
-    thread_step tid ne (TState f Sbreak (Kloop1 s1 s2 k) e le m)
-        E0 EE0 (TState f Sskip k e le m)
+  | step_break_loop1: forall tid ne etrc f s1 s2 k e le m,
+    thread_step (TState tid ne etrc f Sbreak (Kloop1 s1 s2 k) e le m)
+        E0 (TState tid ne etrc f Sskip k e le m)
   
-  | step_skip_loop2: forall ne f s1 s2 k e le m,
-    thread_step tid ne (TState f Sskip (Kloop2 s1 s2 k) e le m)
-        E0 EE0 (TState f (Sloop s1 s2) k e le m)
+  | step_skip_loop2: forall tid ne etrc f s1 s2 k e le m,
+    thread_step (TState tid ne etrc f Sskip (Kloop2 s1 s2 k) e le m)
+        E0 (TState tid ne etrc f (Sloop s1 s2) k e le m)
   
-  | step_break_loop2: forall ne f s1 s2 k e le m,
-    thread_step tid ne (TState f Sbreak (Kloop2 s1 s2 k) e le m)
-        E0 EE0 (TState f Sskip k e le m)
+  | step_break_loop2: forall tid ne etrc f s1 s2 k e le m,
+    thread_step (TState tid ne etrc f Sbreak (Kloop2 s1 s2 k) e le m)
+        E0 (TState tid ne etrc f Sskip k e le m)
 
-  | step_return_0: forall ne f k e le m m',
-      Mem.free_list m (blocks_of_env e) = Some m' ->
-    thread_step tid ne (TState f (Sreturn None) k e le m)
-        E0 EE0 (TReturnstate Vundef (call_cont k) m')
+  | step_return_0: forall tid ne etrc f k e le m m',
+    Mem.free_list m (blocks_of_env e) = Some m' ->
+    thread_step (TState tid ne etrc f (Sreturn None) k e le m)
+        E0 (TReturnstate tid ne etrc Vundef (call_cont k) m')
   
-  | step_return_1: forall ne etrc f a k e le m v v' m',
-      eval_expr e le m tid ne a etrc v ->
+  | step_return_1: forall tid ne etrc etrc1 f a k e le m v v' m',
+      let ne1 := (ne + (length etrc1))%nat in 
+      eval_expr e le m tid ne1 a etrc1 v ->
       sem_cast v (typeof a) f.(fn_return) m = Some v' ->
       Mem.free_list m (blocks_of_env e) = Some m' ->
-    thread_step tid ne (TState f (Sreturn (Some a)) k e le m)
-        E0 etrc (TReturnstate v' (call_cont k) m')
+    thread_step (TState tid ne etrc f (Sreturn (Some a)) k e le m)
+        E0 (TReturnstate tid ne1 (etrc ++ etrc1) v' (call_cont k) m')
   
-  | step_skip_call: forall ne f k e le m m',
-      is_call_cont k ->
-      Mem.free_list m (blocks_of_env e) = Some m' ->
-    thread_step tid ne (TState f Sskip k e le m)
-        E0 EE0 (TReturnstate Vundef k m')
+  | step_skip_call: forall tid ne etrc f k e le m m',
+    is_call_cont k ->
+    Mem.free_list m (blocks_of_env e) = Some m' ->
+    thread_step (TState  tid ne etrc f Sskip k e le m)
+        E0 (TReturnstate tid ne etrc Vundef k m')
 
-  | step_switch: forall ne etrc f a sl k e le m v n,
-      eval_expr e le m tid ne a etrc v ->
-      sem_switch_arg v (typeof a) = Some n ->
-    thread_step tid ne (TState f (Sswitch a sl) k e le m)
-        E0 etrc (TState f (seq_of_labeled_statement (select_switch n sl)) (Kswitch k) e le m)
-  | step_skip_break_switch: forall ne f x k e le m,
+  | step_switch: forall tid ne etrc etrc1 f a sl k e le m v n,
+    let ne1 := (ne + length etrc1)%nat in  
+    eval_expr e le m tid ne1 a etrc1 v ->
+    sem_switch_arg v (typeof a) = Some n ->
+    thread_step (TState tid ne etrc f (Sswitch a sl) k e le m)
+        E0 (TState tid ne1 (etrc ++ etrc1) f (seq_of_labeled_statement (select_switch n sl)) (Kswitch k) e le m)
+  
+  | step_skip_break_switch: forall tid ne etrc f x k e le m,
       x = Sskip \/ x = Sbreak ->
-    thread_step tid ne (TState f x (Kswitch k) e le m)
-        E0  EE0 (TState f Sskip k e le m)
+    thread_step (TState tid ne etrc f x (Kswitch k) e le m)
+        E0 (TState tid ne etrc f Sskip k e le m)
   
-  | step_continue_switch: forall ne f k e le m,
-    thread_step tid ne (TState f Scontinue (Kswitch k) e le m)
-        E0 EE0 (TState f Scontinue k e le m)
+  | step_continue_switch: forall tid ne etrc f k e le m,
+    thread_step (TState tid ne etrc f Scontinue (Kswitch k) e le m)
+        E0 (TState tid ne etrc f Scontinue k e le m)
 
-  | step_label: forall ne f lbl s k e le m,
-    thread_step tid ne (TState f (Slabel lbl s) k e le m)
-        E0 EE0 (TState f s k e le m)
+  | step_label: forall tid ne etrc f lbl s k e le m,
+    thread_step (TState tid ne etrc f (Slabel lbl s) k e le m)
+        E0 (TState tid ne etrc f s k e le m)
 
-  | step_goto: forall ne f lbl k e le m s' k',
+  | step_goto: forall tid ne etrc f lbl k e le m s' k',
       find_label lbl f.(fn_body) (call_cont k) = Some (s', k') ->
-    thread_step tid ne (TState f (Sgoto lbl) k e le m)
-        E0 EE0 (TState f s' k' e le m)
+    thread_step (TState tid ne etrc f (Sgoto lbl) k e le m)
+        E0 (TState tid ne etrc f s' k' e le m)
 
-  | step_internal_function: forall ne f vargs k m e le m1,
-      function_entry f vargs m e le m1 ->
-    thread_step tid ne (TCallstate (Internal f) vargs k m)
-        E0 EE0 (TState f f.(fn_body) k e le m1)
+  | step_internal_function: forall tid ne etrc f vargs k m e le m1,
+    function_entry f vargs m e le m1 ->
+    thread_step (TCallstate tid ne etrc (Internal f) vargs k m)
+        E0 (TState tid ne etrc f f.(fn_body) k e le m1)
 
-  | step_external_function: forall ne ef targs tres cconv vargs k m vres t m',
+  | step_external_function: forall tid ne etrc ef targs tres cconv vargs k m vres t m',
       external_call ef ge vargs m t vres m' ->
-    thread_step tid ne (TCallstate (External ef targs tres cconv) vargs k m)
-         t EE0 (TReturnstate vres k m')
+    thread_step (TCallstate tid ne etrc (External ef targs tres cconv) vargs k m)
+         t (TReturnstate tid ne etrc vres k m')
 
-  | step_returnstate: forall ne v optid f e le k m,
-    thread_step tid ne (TReturnstate v (Kcall optid f e le k) m)
-        E0 EE0 (TState f Sskip k e (set_opttemp optid v le) m).
+  | step_returnstate: forall tid ne etrc v optid f e le k m,
+    thread_step (TReturnstate tid ne etrc v (Kcall optid f e le k) m)
+        E0 (TState tid ne etrc f Sskip k e (set_opttemp optid v le) m).
 
 
 (** ** Thread-wise semantics *)
 
-Inductive initial_thread_state: thread_state -> Prop := 
-  | initial_thread_state_intro: forall f m0, 
-      initial_thread_state (TCallstate f nil Kstop m0). 
+Inductive initial_thread_state (p:program): thread_state -> Prop := 
+  | initial_thread_state_intro: forall tid b f m0,
+      let ge := Genv.globalenv p in
+      Genv.init_mem p = Some m0 ->
+      Genv.find_symbol ge p.(prog_main) = Some b ->
+      Genv.find_funct_ptr ge b = Some f ->
+      type_of_fundef f = Tfunction nil type_int32s cc_default -> 
+      initial_thread_state p (TCallstate tid 0 EE0 f nil Kstop m0). 
 
 Inductive final_thread_state: thread_state -> int -> Prop :=
-  | final_thread_state_intro: forall r m, 
-      final_thread_state (TReturnstate (Vint r) Kstop m) r. 
+  | final_thread_state_intro: forall tid ne etrc r m, 
+      final_thread_state (TReturnstate tid ne etrc (Vint r) Kstop m) r. 
 
 
 Lemma threadwise_semantics_receptive: 
-  forall tid ne t1 t2 etrc ts ts1, 
+  forall t1 t2 ts ts1, 
     match_traces ge t1 t2 ->
-      thread_step tid ne ts t1 etrc ts1 -> 
-        exists ts2, thread_step tid ne ts t2 etrc ts2.  
+      thread_step ts t1 ts1 -> 
+        exists ts2, thread_step ts t2 ts2.  
 Proof. 
   intros.             
-  assert (t1 = E0 -> exists ts2, thread_step tid ne ts t2 etrc ts2).  
+  assert (t1 = E0 -> exists ts2, thread_step ts t2 ts2).  
     intros. subst. inv H. exists ts1.  auto. 
   inversion H0; subst; auto. 
     -- exploit external_call_receptive; eauto.  intros [vres2 [m2 EC2]]. 
        econstructor; econstructor; eauto. 
     -- exploit external_call_receptive; eauto. intros [vres2 [m2 EC2]]. 
-    exists (TReturnstate vres2 k m2). econstructor; eauto.
+    exists (TReturnstate tid ne etrc vres2 k m2). econstructor; eauto.
 Qed. 
 
 (** ** Whole-program semantics *)
-
-Record State := mkState {
+(* Record State := mkState {
   Sthreads : PTree.t thread_state;
-  Sexec : Execution.execution;
+  Sexec : Execution.execution
 }.
 
 Inductive step: State -> trace -> State -> Prop :=
   | exec_step_thread:
-    forall tid ne s1 t etrc s2 ts1 ts2,
+    forall tid s1 t etrc s2 ts1 ts2,
     Some ts1 = PTree.get tid s1.(Sthreads) ->
     Some ts2 = PTree.get tid s2.(Sthreads) ->
-    thread_step tid ne ts1 t etrc ts2 ->
+    thread_step ts1 t etrc ts2 ->
     s2.(Sexec) = add_events s1.(Sexec) etrc ->
     step s1 t s2
-.
+. *)
 
 (** Execution of whole programs are described as sequences of transitions
   from an initial state to a final state.  An initial state is a [Callstate]
@@ -776,23 +797,23 @@ Definition initial_execution : Execution.execution :=
      co := ∅₂;
   |}.
 
-Inductive initial_state (p: program): State -> Prop :=
+(* Inductive initial_state (p: program): State -> Prop :=
   | initial_state_intro: forall b f m0,
       let ge := Genv.globalenv p in
       Genv.init_mem p = Some m0 ->
       Genv.find_symbol ge p.(prog_main) = Some b ->
       Genv.find_funct_ptr ge b = Some f ->
       type_of_fundef f = Tfunction nil type_int32s cc_default ->
-      let ts0 := (TCallstate f nil Kstop m0) in 
+      let ts0 := (TCallstate xH 0 f nil Kstop m0) in 
       let thread_tree := PTree.set xH ts0 (PTree.empty thread_state) in 
       initial_state p (mkState thread_tree initial_execution).
 
 (** A final state is a [Returnstate] with an empty continuation. *)
 
 Inductive final_state: State -> int -> Prop :=
-  | final_state_intro: forall r m ts exec,
-      PTree.get xH ts = Some (TReturnstate (Vint r) Kstop m) -> 
-      final_state (mkState ts exec) r. 
+  | final_state_intro: forall ne r m ts exec,
+      PTree.get xH ts = Some (TReturnstate xH ne (Vint r) Kstop m) -> 
+      final_state (mkState ts exec) r.  *)
 
 End SEMANTICS.
 
@@ -806,7 +827,9 @@ Inductive function_entry1 (ge: genv) (f: function) (vargs: list val) (m: mem) (e
       le = create_undef_temps f.(fn_temps) ->
       function_entry1 ge f vargs m e le m'.
 
-Definition step1 (ge: genv) := step ge (function_entry1 ge).
+Definition threadwise_step1 (ge: genv) := thread_step  ge (function_entry1 ge). 
+
+(* Definition step1 (ge: genv) := step ge (function_entry1 ge).  *)
 
 (** Second, parameters as temporaries. *)
 
@@ -819,31 +842,41 @@ Inductive function_entry2 (ge: genv)  (f: function) (vargs: list val) (m: mem) (
       bind_parameter_temps f.(fn_params) vargs (create_undef_temps f.(fn_temps)) = Some le ->
       function_entry2 ge f vargs m e le m'.
 
-Definition step2 (ge: genv) := step ge (function_entry2 ge).
+Definition threadwise_step2 (ge: genv) := thread_step  ge (function_entry2 ge). 
+
+(* Definition step2 (ge: genv) := step ge (function_entry2 ge). *)
 
 (** Wrapping up these definitions in two small-step semantics. *)
 
-Definition semantics1 (p: program) :=
+Definition threadwise_semantics1 (p: program) :=
   let ge := globalenv p in
-  Semantics_gen step1 (initial_state p) final_state ge ge.
+  Semantics_gen threadwise_step1 (initial_thread_state p) final_thread_state ge ge. 
 
-Definition semantics2 (p: program) :=
+(* Definition semantics1 (p: program) :=
   let ge := globalenv p in
-  Semantics_gen step2 (initial_state p) final_state ge ge.
+  Semantics_gen threadwise_step1 (initial_thread_state p) final_state ge ge. *)
+
+Definition threadwise_semantics2 (p: program) :=
+  let ge := globalenv p in
+  Semantics_gen threadwise_step2 (initial_thread_state p) final_thread_state ge ge. 
+
+(* Definition semantics2 (p: program) :=
+  let ge := globalenv p in
+  Semantics_gen step2 (initial_state p) final_state ge ge. *)
 
 (** This semantics is receptive to changes in events. *)
 Lemma semantics_receptive:
-  forall (p: program), receptive (semantics1 p).
+  forall (p: program), receptive (threadwise_semantics1 p).
 Proof with eauto. 
-  intros. unfold semantics1.  
+  intros. unfold threadwise_semantics1.  
   set (ge := globalenv p). constructor.  simpl. intros. 
 (* receptiveness *)
-  assert (t1 = E0 -> exists s2, step1 ge s t2 s2). 
-    intros. subst. inv H0. exists s1; auto. 
-  inversion H; subst. inversion H4; subst; auto.    
+  assert (t1 = E0 -> exists s2, threadwise_step1 ge s t2 s2). 
+  intros. subst. inv H0. exists s1; auto. 
+  inversion H; subst; inversion H4; subst; auto.    
   (* builtin *)
-  - set (ts :=  (TState f (Sbuiltin optid ef tyargs al) k e le m)). 
-    set (ts1 :=(TState f Sskip k e (set_opttemp optid vres le) m')).  
+  - set (ts :=  (TState tid ne etrc f (Sbuiltin optid ef tyargs al) k e le m)). 
+    set (ts1 :=(TState tid ne1 (etrc ++ etrc1) f Sskip k e (set_opttemp optid vres le) m')).  
     pose proof (threadwise_semantics_receptive ge (function_entry1 ge) tid ne t1 t2 etrc ts ts1 H0 H4) as TSR.
     destruct TSR as [ts2 TSR].  
     econstructor. econstructor. Focus 3. apply TSR. eauto. 

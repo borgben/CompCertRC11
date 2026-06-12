@@ -100,7 +100,7 @@ Module NeedsHahn.
        addr := G.(addr) ∪ ee.(EE_addr) × (eq ee.(EE_id));
        ctrl := G.(ctrl) ∪ ee.(EE_ctrl) × (eq ee.(EE_id));
        rmw := G.(rmw);
-       rmw_dep := G.(rmw_dep) (* TODO: ∪ drmw_dep × (eq e) *);
+       rmw_dep := G.(rmw_dep); 
        rf := G.(rf);
        co := G.(co);
     |}). 
