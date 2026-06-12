@@ -371,88 +371,98 @@ Variable m: mem.
   in r-value position.  [v] is the value of the expression.
   [e] is the current environment and [m] is the current memory state. *)
 
-Inductive eval_expr: Events.thread_id -> nat -> expr -> exec_trace -> val -> Prop :=
+Inductive eval_expr: Events.thread_id -> nat -> nat -> expr -> exec_trace -> val -> Prop :=
   | eval_Econst_int:    forall tid ne i ty,
-      eval_expr tid ne (Econst_int i ty) EE0 (Vint i)
+      eval_expr tid ne ne (Econst_int i ty) EE0 (Vint i)
   | eval_Econst_float:  forall tid ne f ty,
-      eval_expr tid ne (Econst_float f ty) EE0 (Vfloat f)
+      eval_expr tid ne ne (Econst_float f ty) EE0 (Vfloat f)
   | eval_Econst_single: forall tid ne f ty,
-      eval_expr tid ne (Econst_single f ty) EE0 (Vsingle f)
+      eval_expr tid ne ne (Econst_single f ty) EE0 (Vsingle f)
   | eval_Econst_long:   forall tid ne i ty,
-      eval_expr tid ne (Econst_long i ty) EE0 (Vlong i)
-  | eval_Etempvar:      forall tid ne id ty v,
+      eval_expr tid ne ne (Econst_long i ty) EE0 (Vlong i)
+  | eval_Etempvar: forall tid ne id ty v,
       le!id = Some v ->
-      eval_expr tid ne (Etempvar id ty) EE0 v
+      eval_expr tid ne ne (Etempvar id ty) EE0 v
   | eval_Eaddrof: forall tid ne a etrc ty loc ofs,
-      eval_lvalue tid ne a etrc loc ofs Full ->
-      eval_expr tid ne (Eaddrof a ty) etrc (Vptr loc ofs)
+      let ne1 := (ne + length etrc)%nat in 
+      eval_lvalue tid ne ne1 a etrc loc ofs Full ->
+      eval_expr tid ne ne1 (Eaddrof a ty) etrc (Vptr loc ofs)
   | eval_Eunop:  forall tid ne etrc op a ty v1 v,
-      eval_expr tid ne a etrc v1 ->
+      let ne1 := (ne + length etrc)%nat in 
+      eval_expr tid ne ne1 a etrc v1 ->
       sem_unary_operation op v1 (typeof a) m = Some v ->
-      eval_expr tid ne (Eunop op a ty) etrc v
-  | eval_Ebinop: forall tid ne1 op a1 a2 etrc1 etrc2 ty v1 v2 v,
+      eval_expr tid ne ne1 (Eunop op a ty) etrc v
+  | eval_Ebinop: forall tid ne op a1 a2 etrc1 etrc2 ty v1 v2 v,
+      let ne1 := (ne + (length etrc1))%nat in 
       let ne2 := (ne1 + (length etrc2))%nat in 
-      eval_expr tid ne1 a1 etrc1 v1 ->
-      eval_expr tid ne2 a2 etrc2 v2 ->
+      eval_expr tid ne ne1 a1 etrc1 v1 ->
+      eval_expr tid ne1 ne2 a2 etrc2 v2 ->
       sem_binary_operation ge op v1 (typeof a1) v2 (typeof a2) m = Some v ->
-      eval_expr tid ne2 (Ebinop op a1 a2 ty) (etrc1 ++ etrc2) v
+      eval_expr tid ne ne2 (Ebinop op a1 a2 ty) (etrc1 ++ etrc2) v
   | eval_Ecast:  forall tid ne etrc a ty v1 v,
-      eval_expr tid ne a etrc v1 ->
+      let ne1 := (ne + (length etrc))%nat in 
+      eval_expr tid ne ne1 a etrc v1 ->
       sem_cast v1 (typeof a) ty m = Some v ->
-      eval_expr tid ne (Ecast a ty) etrc v
+      eval_expr tid ne ne1 (Ecast a ty) etrc v
   | eval_Esizeof: forall tid ne ty1 ty,
-      eval_expr tid ne (Esizeof ty1 ty) EE0 (Vptrofs (Ptrofs.repr (sizeof ge ty1)))
+      eval_expr tid ne ne (Esizeof ty1 ty) EE0 (Vptrofs (Ptrofs.repr (sizeof ge ty1)))
   | eval_Ealignof: forall tid ne ty1 ty,
-      eval_expr tid ne (Ealignof ty1 ty) EE0 (Vptrofs (Ptrofs.repr (alignof ge ty1)))
+      eval_expr tid ne ne (Ealignof ty1 ty) EE0 (Vptrofs (Ptrofs.repr (alignof ge ty1)))
   (* This is where reads happen. *)
   | eval_Elvalue_load: forall tid ne etrc a loc ofs v,
-      eval_lvalue tid ne a etrc loc ofs Full ->
+      let ne1 := (ne + (length etrc))%nat in 
+      eval_lvalue tid ne ne1 a etrc loc ofs Full ->
       access_is_by_value (access_mode (typeof a)) = true -> 
       deref_loc (typeof a) m loc ofs Full v ->
       let Eid := Events.ThreadEvent tid ne in  
       let exec := mkEEvent Eid (Events.Aload false Events.Opln (Vptr loc ofs) v) ∅ ∅ ∅ in 
-      eval_expr tid (ne + 1) a (etrc ++ (exec::nil))  v
+      eval_expr tid ne (ne1 + 1) a (etrc ++ (exec::nil))  v
   | eval_Elvalue_bf: forall tid ne etrc a loc ofs v c sz sg pos width,
-      Mem.loadv (chunk_for_carrier sz) m (Vptr loc ofs) = Some (Vint c) ->  
-      eval_lvalue tid ne a etrc loc ofs (Bits sz sg pos width) ->
+      Mem.loadv (chunk_for_carrier sz) m (Vptr loc ofs) = Some (Vint c) -> 
+      let ne1 := (ne + (length etrc))%nat in  
+      eval_lvalue tid ne ne1 a etrc loc ofs (Bits sz sg pos width) ->
       deref_loc (typeof a) m loc ofs (Bits sz sg pos width) v ->
       let Eid := Events.ThreadEvent tid ne in  
       let exec := mkEEvent Eid (Events.Aload false Events.Opln (Vptr loc ofs) (Vint c)) ∅ ∅ ∅ in 
-      eval_expr tid (ne + 1) a (etrc ++ (exec::nil))  v
+      eval_expr tid ne (ne1 + 1) a (etrc ++ (exec::nil))  v
   | eval_Elvalue: forall tid ne etrc a loc ofs v,
-      eval_lvalue tid ne a etrc loc ofs Full ->
+      let ne1 := (ne + (length etrc))%nat in 
+      eval_lvalue tid ne ne1 a etrc loc ofs Full ->
       access_is_by_value (access_mode (typeof a)) = false ->   
       deref_loc (typeof a) m loc ofs Full v ->
-      eval_expr tid ne a etrc v
+      eval_expr tid ne ne1 a etrc v
 
 (** [eval_lvalue ge e m a b ofs] defines the evaluation of expression [a]
   in l-value position.  The result is the memory location [b, ofs]
   that contains the value of the expression [a], and the bitfield [bf]
   designation. *)
 
-with eval_lvalue: Events.thread_id -> nat -> expr -> exec_trace -> block -> ptrofs -> bitfield -> Prop :=
-  | eval_Evar_local:   forall tid ne id l ty,
+with eval_lvalue: Events.thread_id -> nat -> nat -> expr -> exec_trace -> block -> ptrofs -> bitfield -> Prop :=
+  | eval_Evar_local: forall tid ne id l ty,
       e!id = Some(l, ty) ->
-      eval_lvalue tid ne (Evar id ty) EE0 l Ptrofs.zero Full
+      eval_lvalue tid ne ne (Evar id ty) EE0 l Ptrofs.zero Full
   | eval_Evar_global: forall tid ne id l ty,
       e!id = None ->
       Genv.find_symbol ge id = Some l ->
-      eval_lvalue tid ne (Evar id ty) EE0 l Ptrofs.zero Full
+      eval_lvalue tid ne ne (Evar id ty) EE0 l Ptrofs.zero Full
   | eval_Ederef: forall tid ne etrc a ty l ofs,
-      eval_expr tid ne a etrc (Vptr l ofs) ->
-      eval_lvalue tid ne (Ederef a ty) etrc l ofs Full
+      let ne1 := (ne + length etrc)%nat in 
+      eval_expr tid ne ne1 a etrc (Vptr l ofs) ->
+      eval_lvalue tid ne ne1 (Ederef a ty) etrc l ofs Full
  | eval_Efield_struct:   forall tid ne etrc a i ty l ofs id co att delta bf,
-      eval_expr tid ne a etrc (Vptr l ofs) ->
+      let ne1 := (ne + length etrc)%nat in 
+      eval_expr tid ne ne1 a etrc (Vptr l ofs) ->
       typeof a = Tstruct id att ->
       ge.(genv_cenv)!id = Some co ->
       field_offset ge i (co_members co) = OK (delta, bf) ->
-      eval_lvalue tid ne (Efield a i ty) etrc l (Ptrofs.add ofs (Ptrofs.repr delta)) bf
+      eval_lvalue tid ne ne1 (Efield a i ty) etrc l (Ptrofs.add ofs (Ptrofs.repr delta)) bf
  | eval_Efield_union:   forall tid ne etrc a i ty l ofs id co att delta bf,
-      eval_expr tid ne a etrc (Vptr l ofs) ->
+      let ne1 := (ne + length etrc)%nat in
+      eval_expr tid ne ne1 a etrc (Vptr l ofs) ->
       typeof a = Tunion id att ->
       ge.(genv_cenv)!id = Some co ->
       union_field_offset ge i (co_members co) = OK (delta, bf) ->
-      eval_lvalue tid ne (Efield a i ty) etrc l (Ptrofs.add ofs (Ptrofs.repr delta)) bf.
+      eval_lvalue tid ne ne1 (Efield a i ty) etrc l (Ptrofs.add ofs (Ptrofs.repr delta)) bf.
 
 Scheme eval_expr_ind2 := Minimality for eval_expr Sort Prop
   with eval_lvalue_ind2 := Minimality for eval_lvalue Sort Prop.
@@ -463,15 +473,16 @@ Combined Scheme eval_expr_lvalue_ind from eval_expr_ind2, eval_lvalue_ind2.
   and produces the list of cast values [vl].  It is used to
   evaluate the arguments of function calls. *)
 
-Inductive eval_exprlist: Events.thread_id -> nat -> list expr -> list type -> exec_trace -> list val -> Prop :=
+Inductive eval_exprlist: Events.thread_id -> nat -> nat -> list expr -> list type -> exec_trace -> list val -> Prop :=
   | eval_Enil: forall tid ne, 
-      eval_exprlist tid ne nil nil EE0 nil
-  | eval_Econs:   forall tid ne1 etrc1 etrc2 a bl ty tyl v1 v2 vl,
+      eval_exprlist tid ne ne nil nil EE0 nil
+  | eval_Econs:   forall tid ne etrc1 etrc2 a bl ty tyl v1 v2 vl,
+      let ne1 := (ne + (length etrc1))%nat in 
       let ne2 := (ne1 + (length etrc2))%nat in 
-      eval_expr tid ne1 a etrc1 v1 ->
+      eval_expr tid ne ne1 a etrc1 v1 ->
       sem_cast v1 (typeof a) ty m = Some v2 ->
-      eval_exprlist tid ne2 bl tyl etrc2 vl ->
-      eval_exprlist tid ne2 (a :: bl) (ty :: tyl) (etrc1 ++ etrc2) (v2 :: vl).
+      eval_exprlist tid ne1 ne2 bl tyl etrc2 vl ->
+      eval_exprlist tid ne ne2 (a :: bl) (ty :: tyl) (etrc1 ++ etrc2) (v2 :: vl).
 End EXPR.
 
 (** ** Transition semantics for statements and functions *)
@@ -593,8 +604,8 @@ Inductive thread_step: thread_state -> trace  -> thread_state -> Prop :=
   | step_assign:  forall tid ne etrc etrc1 etrc2 f a1 a2 k e le m loc ofs bf v2 v m',
       let ne1 := (ne + (length etrc1))%nat in 
       let ne2 := (ne1 + (length etrc2))%nat in 
-      eval_lvalue e le m tid ne1 a1 etrc1 loc ofs bf ->
-      eval_expr e le m tid ne2 a2 etrc2 v2 ->
+      eval_lvalue e le m tid ne ne1 a1 etrc1 loc ofs bf ->
+      eval_expr e le m tid ne1 ne2 a2 etrc2 v2 ->
       sem_cast v2 (typeof a2) (typeof a1) m = Some v ->
       assign_loc ge (typeof a1) m loc ofs bf v m' ->
       let Eid := Events.ThreadEvent tid ne2 in  
@@ -605,7 +616,7 @@ Inductive thread_step: thread_state -> trace  -> thread_state -> Prop :=
   (** This is not a write to a location, its a logical tempvar local to a thread. *)
   | step_set: forall tid ne etrc etrc1 f id a k e le m v,
     let ne1 := (ne + (length etrc1))%nat in 
-    eval_expr e le m tid ne1 a etrc1 v ->
+    eval_expr e le m tid ne ne1 a etrc1 v ->
     thread_step (TState tid ne etrc f (Sset id a) k e le m)
         E0  (TState tid ne1 (etrc ++ etrc1) f Sskip k e (PTree.set id v le) m)
   
@@ -614,8 +625,8 @@ Inductive thread_step: thread_state -> trace  -> thread_state -> Prop :=
       let ne1 := (ne + (length etrc1))%nat in 
       let ne2 := (ne1 + (length etrc2))%nat in 
       classify_fun (typeof a) = fun_case_f tyargs tyres cconv ->
-      eval_expr e le m tid ne1 a etrc1 vf ->
-      eval_exprlist e le m tid ne2 al tyargs etrc2 vargs ->
+      eval_expr e le m tid ne ne1 a etrc1 vf ->
+      eval_exprlist e le m tid ne1 ne2 al tyargs etrc2 vargs ->
       Genv.find_funct ge vf = Some fd ->
       type_of_fundef fd = Tfunction tyargs tyres cconv ->
     thread_step (TState tid ne etrc f (Scall optid a al) k e le m)
@@ -623,7 +634,7 @@ Inductive thread_step: thread_state -> trace  -> thread_state -> Prop :=
   
   | step_builtin: forall tid ne etrc etrc1 f optid ef tyargs al k e le m vargs t vres m',
     let ne1 := (ne + (length etrc1))%nat in  
-    eval_exprlist e le m tid ne1 al tyargs etrc1 vargs ->
+    eval_exprlist e le m tid ne ne1 al tyargs etrc1 vargs ->
     external_call ef ge vargs m t vres m' ->
     thread_step (TState tid ne etrc f (Sbuiltin optid ef tyargs al) k e le m)
          t  (TState tid ne1 (etrc ++ etrc1) f Sskip k e (set_opttemp optid vres le) m')
@@ -646,7 +657,7 @@ Inductive thread_step: thread_state -> trace  -> thread_state -> Prop :=
 
   | step_ifthenelse:  forall tid ne etrc etrc1 f a s1 s2 k e le m v1 b,
     let ne1 := (ne + (length etrc1))%nat in 
-    eval_expr e le m tid ne1 a etrc1 v1 ->
+    eval_expr e le m tid ne ne1 a etrc1 v1 ->
     bool_val v1 (typeof a) m = Some b ->
     thread_step (TState tid ne etrc f (Sifthenelse a s1 s2) k e le m)
         E0 (TState tid ne1 (etrc ++ etrc1) f (if b then s1 else s2) k e le m)
@@ -679,7 +690,7 @@ Inductive thread_step: thread_state -> trace  -> thread_state -> Prop :=
   
   | step_return_1: forall tid ne etrc etrc1 f a k e le m v v' m',
       let ne1 := (ne + (length etrc1))%nat in 
-      eval_expr e le m tid ne1 a etrc1 v ->
+      eval_expr e le m tid ne ne1 a etrc1 v ->
       sem_cast v (typeof a) f.(fn_return) m = Some v' ->
       Mem.free_list m (blocks_of_env e) = Some m' ->
     thread_step (TState tid ne etrc f (Sreturn (Some a)) k e le m)
@@ -693,7 +704,7 @@ Inductive thread_step: thread_state -> trace  -> thread_state -> Prop :=
 
   | step_switch: forall tid ne etrc etrc1 f a sl k e le m v n,
     let ne1 := (ne + length etrc1)%nat in  
-    eval_expr e le m tid ne1 a etrc1 v ->
+    eval_expr e le m tid ne ne1 a etrc1 v ->
     sem_switch_arg v (typeof a) = Some n ->
     thread_step (TState tid ne etrc f (Sswitch a sl) k e le m)
         E0 (TState tid ne1 (etrc ++ etrc1) f (seq_of_labeled_statement (select_switch n sl)) (Kswitch k) e le m)

@@ -683,11 +683,11 @@ loop s1 s2          --->     block {
                              }
                              // break in s1 and s2 branches here
 *)
-Definition transl_atomic_stmt (atm_s:Clight.atomic_statement): res atomic_statement := 
+(* Definition transl_atomic_stmt (atm_s:Clight.atomic_statement): res atomic_statement := 
   match atm_s with 
   | Clight.AScas => OK AScas 
   | Clight.ASinc => OK ASinc
-  end.  
+  end.   *)
 
 Fixpoint transl_statement (ce: composite_env) (tyret: type) (nbrk ncnt: nat)
                           (s: Clight.statement) {struct s} : res stmt :=
@@ -752,7 +752,7 @@ Fixpoint transl_statement (ce: composite_env) (tyret: type) (nbrk ncnt: nat)
       OK (Slabel lbl ts)
   | Clight.Sgoto lbl =>
       OK (Sgoto lbl)
-  | Clight.Sfence => OK Sfence
+  (* | Clight.Sfence => OK Sfence
   | Clight.Sthreadcreate e1 e2 => 
     do e1' <- transl_expr ce e1; 
     do e2' <- transl_expr ce e2;
@@ -760,7 +760,7 @@ Fixpoint transl_statement (ce: composite_env) (tyret: type) (nbrk ncnt: nat)
   | Clight.Satomic atm_s tyl exprl => 
     do  exprl' <- transl_arglist ce exprl tyl; 
     do  atm_s' <- transl_atomic_stmt atm_s; 
-    OK (Satomic atm_s' exprl')
+    OK (Satomic atm_s' exprl') *)
   end
 
 with transl_lbl_stmt (ce: composite_env) (tyret: type) (nbrk ncnt: nat)
