@@ -873,31 +873,21 @@ Proof with eauto.
 (* receptiveness *)
   assert (t1 = E0 -> exists s2, threadwise_step1 ge s t2 s2). 
   intros. subst. inv H0. exists s1; auto. 
-  inversion H; subst; inversion H4; subst; auto.    
+  inversion H; subst; eauto.    
   (* builtin *)
   - set (ts :=  (TState tid ne etrc f (Sbuiltin optid ef tyargs al) k e le m)). 
-    set (ts1 :=(TState tid ne1 (etrc ++ etrc1) f Sskip k e (set_opttemp optid vres le) m')).  
-    pose proof (threadwise_semantics_receptive ge (function_entry1 ge) tid ne t1 t2 etrc ts ts1 H0 H4) as TSR.
-    destruct TSR as [ts2 TSR].  
-    econstructor. econstructor. Focus 3. apply TSR. eauto. 
-    set (s2 := (mkState (PTree.set tid (ts2) (Sthreads s)) (add_events (Sexec s) etrc))).        
-    assert (ST2: Some ts2 = (Sthreads s2) ! tid). 
-    -- simpl. rewrite PTree.gss...  
-    -- eauto. 
-    -- simpl... 
+    set (ts1 :=(TState tid ne1 (etrc ++ etrc1) f Sskip k e (set_opttemp optid vres le) m')). 
+    unfold threadwise_step1 in H.
+    pose proof (threadwise_semantics_receptive ge (function_entry1 ge)  t1 t2 ts ts1 H0 H) as TSR.     
+    destruct TSR as [ts2 TSR]. exists ts2. unfold threadwise_step1 . eauto.      
   (* external *) 
-  - set (ts := (TCallstate (External ef targs tres cconv) vargs k m)).  
-    set (ts1 :=(TReturnstate vres k m')).   
-    pose proof (threadwise_semantics_receptive ge (function_entry1 ge) tid ne t1 t2 EE0 ts ts1 H0 H4) as TSR.
-    destruct TSR as [ts2 TSR].  
-    econstructor. econstructor. Focus 3. apply TSR. eauto. 
-    set (s2 := (mkState (PTree.set tid (ts2) (Sthreads s)) (add_events (Sexec s) EE0))).        
-    assert (ST2: Some ts2 = (Sthreads s2) ! tid). 
-    -- simpl. rewrite PTree.gss. eauto. 
-    -- eauto. 
-    -- simpl. eauto.  
+  - set (ts := (TCallstate tid ne etrc (External ef targs tres cconv) vargs k m)).  
+    set (ts1 :=(TReturnstate tid ne etrc vres k m')).   
+    unfold threadwise_step1 in H. 
+    pose proof (threadwise_semantics_receptive ge (function_entry1 ge) t1 t2 ts ts1 H0 H) as TSR.
+    destruct TSR as [ts2 TSR]. unfold threadwise_step1. exists ts2. eauto.   
   - (* trace length *)
-    red; simpl; intros. inv H; inv H2; simpl; try lia. 
+    red; simpl; intros. inv H; simpl; try lia. 
     eapply external_call_trace_length; eauto. 
     eapply external_call_trace_length; eauto. 
 Qed.

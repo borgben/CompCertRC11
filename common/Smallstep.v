@@ -39,83 +39,75 @@ Variable state: Type.
   captures the observable events possibly generated during the
   transition. *)
 
-Variable step: genv -> state -> trace -> exec_trace -> state -> Prop.
+Variable step: genv -> state -> trace -> state -> Prop.
 
 (** No transitions: stuck state *)
 
 Definition nostep (ge: genv) (s: state) : Prop :=
-  forall t etrc s', ~(step ge s t etrc s').
+  forall t s', ~(step ge s t s').
 
 (** Zero, one or several transitions.  Also known as Kleene closure,
     or reflexive transitive closure. *)
 
-Inductive star (ge: genv): state -> trace -> exec_trace -> state -> Prop :=
+Inductive star (ge: genv): state -> trace -> state -> Prop :=
   | star_refl: forall s,
-      star ge s E0 EE0 s
-  | star_step: forall s1 t1 etrc1 s2 t2 etrc2 s3 t etrc,
-      step ge s1 t1 etrc1 s2 -> 
-      star ge s2 t2 etrc2 s3 -> 
-      t = t1 ** t2 ->
-      etrc = (etrc1 ++ etrc2) -> 
-      star ge s1 t etrc s3. 
+      star ge s E0 s
+  | star_step: forall s1 t1 s2 t2 s3 t,
+      step ge s1 t1 s2 -> star ge s2 t2 s3 -> t = t1 ** t2 ->
+      star ge s1 t s3.
 
 Lemma star_one:
-  forall ge s1 t etrc s2, step ge s1 t etrc s2 -> star ge s1 t etrc s2.
+  forall ge s1 t s2, step ge s1 t s2 -> star ge s1 t s2.
 Proof.
-  intros. replace (etrc) with (etrc ++ EE0).  eapply star_step. eauto. eapply star_refl. traceEq. reflexivity.  apply exec_trace_ee0_r.  
+  intros. eapply star_step; eauto. apply star_refl. traceEq.
 Qed.
 
 Lemma star_two:
-  forall ge s1 t1 etrc1 s2 t2 etrc2 s3 t,
-  step ge s1 t1 etrc1 s2 -> step ge s2 t2 etrc2 s3 -> t = t1 ** t2 ->
-  star ge s1 t (etrc1 ++ etrc2) s3. 
+  forall ge s1 t1 s2 t2 s3 t,
+  step ge s1 t1 s2 -> step ge s2 t2 s3 -> t = t1 ** t2 ->
+  star ge s1 t s3.
 Proof.
   intros. eapply star_step; eauto. apply star_one; auto.
 Qed.
 
 Lemma star_three:
-  forall ge s1 t1 etrc1 s2 t2 etrc2 s3 t3 etrc3 s4 t,
-  step ge s1 t1 etrc1 s2 -> step ge s2 t2 etrc2 s3 -> step ge s3 t3 etrc3 s4 -> t = t1 ** t2 ** t3 ->
-  star ge s1 t (etrc1 ++ etrc2 ++ etrc3) s4.
+  forall ge s1 t1 s2 t2 s3 t3 s4 t,
+  step ge s1 t1 s2 -> step ge s2 t2 s3 -> step ge s3 t3 s4 -> t = t1 ** t2 ** t3 ->
+  star ge s1 t s4.
 Proof.
   intros. eapply star_step; eauto. eapply star_two; eauto.
 Qed.
 
 Lemma star_four:
-  forall ge s1 t1 etrc1 s2 t2 etrc2 s3 t3 etrc3 s4 t4 etrc4 s5 t,
-  step ge s1 t1 etrc1 s2 -> step ge s2 t2 etrc2 s3 ->
-  step ge s3 t3 etrc3 s4 -> step ge s4 t4 etrc4 s5 -> t = t1 ** t2 ** t3 ** t4 ->
-  star ge s1 t (etrc1 ++ etrc2 ++ etrc3 ++ etrc4) s5.
+  forall ge s1 t1 s2 t2 s3 t3 s4 t4 s5 t,
+  step ge s1 t1 s2 -> step ge s2 t2 s3 ->
+  step ge s3 t3 s4 -> step ge s4 t4 s5 -> t = t1 ** t2 ** t3 ** t4 ->
+  star ge s1 t s5.
 Proof.
   intros. eapply star_step; eauto. eapply star_three; eauto.
 Qed.
 
 Lemma star_trans:
-  forall ge s1 t1 etrc1 s2, star ge s1 t1 etrc1 s2 ->
-  forall t2 etrc2 s3 t etrc, star ge s2 t2 etrc2 s3 -> t = t1 ** t2 -> etrc = etrc1 ++ etrc2 -> star ge s1 t etrc s3. 
-Proof. 
-  induction 1. intros.   
-  rewrite H0. rewrite H1. simpl. auto. 
-  intros.  eapply star_step;  eauto; subst. eauto. rewrite Eapp_assoc. reflexivity. 
-  rewrite app_assoc. reflexivity.    
-Qed. 
+  forall ge s1 t1 s2, star ge s1 t1 s2 ->
+  forall t2 s3 t, star ge s2 t2 s3 -> t = t1 ** t2 -> star ge s1 t s3.
+Proof.
+  induction 1; intros. 
+  rewrite H0. simpl. auto.
+  eapply star_step; eauto. traceEq.
+Qed.
 
 Lemma star_left:
-  forall ge s1 t1 etrc1 s2 t2 etrc2 s3 t etrc,
-  step ge s1 t1 etrc1 s2 -> star ge s2 t2 etrc2 s3 -> 
-  t = t1 ** t2 ->
-  etrc = etrc1 ++ etrc2 -> 
-  star ge s1 t etrc s3.
+  forall ge s1 t1 s2 t2 s3 t,
+  step ge s1 t1 s2 -> star ge s2 t2 s3 -> t = t1 ** t2 ->
+  star ge s1 t s3.
 Proof star_step.
 
 Lemma star_right:
-  forall ge s1 t1 etrc1 s2 t2 etrc2 s3 t etrc,
-  star ge s1 t1 etrc1 s2 -> step ge s2 t2 etrc2 s3 -> 
-  t = t1 ** t2 ->
-  etrc = etrc1 ++ etrc2 -> 
-  star ge s1 t etrc s3.
+  forall ge s1 t1 s2 t2 s3 t,
+  star ge s1 t1 s2 -> step ge s2 t2 s3 -> t = t1 ** t2 ->
+  star ge s1 t s3.
 Proof.
-  intros. eapply star_trans. eauto. apply star_one; eauto. auto. auto.   
+  intros. eapply star_trans. eauto. apply star_one. eauto. auto.
 Qed.
 
 Lemma star_E0_ind:
@@ -959,7 +951,7 @@ Lemma simulation_plus:
   forall s1 t s1', Plus L1 s1 t s1' ->
   forall i s2, match_states i s1 s2 ->
   (exists i', exists s2', Plus L2 s2 t s2' /\ match_states i' s1' s2')
-  \/ (exists i', clos_trans order i' i /\ t = E0 /\ match_states i' s1' s2).
+  \/ (exists i', clos_trans _ order i' i /\ t = E0 /\ match_states i' s1' s2).
 Proof.
   induction 1 using plus_ind2; intros.
 (* base case *)
@@ -1016,7 +1008,7 @@ Proof.
   destruct S23 as [index' order' match_states' props'].
 
   set (ff_index := (index' * index)%type).
-  set (ff_order := lex_ord (clos_trans order') order).
+  set (ff_order := lex_ord (clos_trans _ order') order).
   set (ff_match_states := fun (i: ff_index) (s1: state L1) (s3: state L3) =>
                              exists s2, match_states (snd i) s1 s2 /\ match_states' (fst i) s2 s3).
   apply Forward_simulation with ff_order ff_match_states; constructor.
@@ -1438,7 +1430,7 @@ Lemma bsim_E0_plus:
   forall s2 t s2', Plus L2 s2 t s2' -> t = E0 ->
   forall i s1, match_states i s1 s2 -> safe L1 s1 ->
      (exists i', exists s1', Plus L1 s1 E0 s1' /\ match_states i' s1' s2')
-  \/ (exists i', clos_trans order i' i /\ match_states i' s1 s2').
+  \/ (exists i', clos_trans _ order i' i /\ match_states i' s1 s2').
 Proof.
   induction 1 using plus_ind2; intros; subst t.
 - (* base case *)
@@ -1487,7 +1479,7 @@ Context index' order' match_states' (S23: bsim_properties L2 L3 index' order' ma
 
 Let bb_index : Type := (index * index')%type.
 
-Definition bb_order : bb_index -> bb_index -> Prop := lex_ord (clos_trans order) order'.
+Definition bb_order : bb_index -> bb_index -> Prop := lex_ord (clos_trans _ order) order'.
 
 Inductive bb_match_states: bb_index -> state L1 -> state L3 -> Prop :=
   | bb_match_later: forall i1 i2 s1 s3 s2x s2y,
@@ -2190,4 +2182,3 @@ Record bigstep_sound (B: bigstep_semantics) (L: semantics) : Prop :=
       bigstep_diverges B T ->
       exists s1, initial_state L s1 /\ forever (step L) (globalenv L) s1 T
 }.
-
