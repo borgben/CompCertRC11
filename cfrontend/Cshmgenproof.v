@@ -1353,11 +1353,15 @@ Lemma make_load_correct_bitfield:
     reflexivity. replace ((etrc ++ exec :: nil) ++ EE0) with (etrc ++ exec :: nil) at 1. rewrite <- H2. rewrite <- plus_n_Sm.  fold ne1. eauto. rewrite app_nil_r. eauto.      
   + unfold amount2 at 1.     
     replace ((etrc ++ exec :: nil) ++ EE0) with (etrc ++ exec :: nil). rewrite <- H2. rewrite <- plus_n_Sm.  fold ne1. rewrite Nat.add_0_r.   
-    econstructor. simpl. eauto.  rewrite app_nil_r. reflexivity.   
-  + destruct (Ctypes.intsize_eq sz IBool || Ctypes.signedness_eq sg Unsigned); cbn; rewrite app_nil_r; reflexivity.  
-  + destruct (Ctypes.intsize_eq sz IBool || Ctypes.signedness_eq sg Unsigned); cbn.   rewrite app_nil_r; reflexivity. 
-  Qed.
- 
+    econstructor. simpl. eauto.  rewrite app_nil_r. reflexivity.
+  + rewrite app_nil_r. reflexivity. 
+  + destruct (Ctypes.intsize_eq sz IBool || Ctypes.signedness_eq sg Unsigned); cbn. 
+    ++ unfold amount2 at 1. rewrite int_ltu_true by lia.    
+        rewrite Int.unsigned_bitfield_extract_by_shifts by lia. auto.
+  + unfold amount2 at 1; rewrite int_ltu_true by lia. 
+    rewrite Int.signed_bitfield_extract_by_shifts by lia. auto.  
+  Qed. 
+ econstructor; eauto using make_intconst_correct.
 Lemma make_store_bitfield_correct: 
   forall tid ne1 ne2 etrc1 etrc2 f sz sg pos width dst src ty k e le m b ofs v m' s,
   eval_expr ge e le m tid ne1 dst etrc1 (Vptr b ofs) ->
