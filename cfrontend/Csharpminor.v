@@ -369,6 +369,15 @@ Inductive eval_expr:Events.thread_id -> nat -> nat -> expr -> exec_trace -> val 
       let exec := mkEEvent Eid (Events.Aload false Events.Opln v1 v) ∅ ∅ ∅ in 
       eval_expr tid ne (S ne1) (Eload chunk a) (etrc ++ (exec::nil)) v.  
 
+  Lemma expr_ne1: forall tid ne ne1 a etrc v, 
+    eval_expr tid ne ne1 a etrc v -> ne1 = (ne + length etrc)%nat. 
+  Proof. 
+    intros. induction H. all: try(rewrite Nat.add_0_r; reflexivity); eauto. 
+    - rewrite length_app. rewrite Nat.add_assoc. fold ne1. fold ne2. reflexivity. 
+    - rewrite length_app. rewrite Nat.add_assoc. simpl. rewrite Nat.add_1_r. fold ne1. 
+      reflexivity.          
+  Qed.           
+
   Lemma expr_val_succ: forall tid ne ne' y expr etrc v,  
     eval_expr tid (S ne) (S ne') expr (map (fun x => inc_actid x (S y)) etrc) v = 
     eval_expr tid (S ne) (S ne') expr (map (fun x => inc_actid x (S 0)) (map (fun x : execution_event => inc_actid x y) etrc)) v. 
@@ -474,7 +483,7 @@ Inductive thread_step: thread_state -> trace -> thread_state -> Prop :=
       let Eid := Events.ThreadEvent tid ne2 in  
       let exec := mkEEvent Eid (Events.Astore Events.Xpln Events.Opln vaddr v) ∅ ∅ ∅ in 
       thread_step (TState tid ne etrc f (Sstore chunk addr a) k e le m)
-        E0 (TState tid (ne2 + 1)%nat (etrc1 ++ etrc2 ++ (exec::nil)) f Sskip k e le m')
+        E0 (TState tid (ne2 + 1)%nat (etrc ++ etrc1 ++ etrc2 ++ (exec::nil)) f Sskip k e le m')
 
   | step_call: forall tid ne etrc etrc1 etrc2 f optid sig a bl k e le m vf vargs fd,
       let ne1 := (ne + (length etrc1))%nat in 
@@ -484,7 +493,7 @@ Inductive thread_step: thread_state -> trace -> thread_state -> Prop :=
       Genv.find_funct ge vf = Some fd ->
       funsig fd = sig ->
       thread_step (TState tid ne etrc f (Scall optid sig a bl) k e le m)
-        E0  (TCallstate tid (ne2 + 1)%nat (etrc1 ++ etrc2) fd vargs (Kcall optid f e le k) m)
+        E0  (TCallstate tid ne2 (etrc ++ etrc1 ++ etrc2) fd vargs (Kcall optid f e le k) m)
 
   | step_builtin: forall tid ne etrc etrc1 f optid ef bl k e le m vargs t vres m',
       let ne1 := (ne + (length etrc1))%nat in 

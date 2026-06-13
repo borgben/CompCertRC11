@@ -459,11 +459,12 @@ Definition make_store (ce: composite_env) (addr: expr) (ty: type) (bf: bitfield)
   | Full =>
       match access_mode ty with
       | By_value chunk => OK (Sstore chunk addr rhs)
-      | By_copy => make_memcpy ce addr rhs ty
+      (* | By_copy => make_memcpy ce addr rhs ty *)
       | _ => Error (msg "Cshmgen.make_store")
       end
-  | Bits sz sg pos width =>
-      make_store_bitfield sz sg pos width addr rhs
+  (* | Bits sz sg pos width =>
+      make_store_bitfield sz sg pos width addr rhs *)
+  | _ => Error (msg "Cshmgen.make_store") 
   end.
 
 (** ** Translation of operators *)
@@ -650,14 +651,7 @@ Definition make_normalization (t: type) (a: expr) :=
   end.
 
 Definition make_funcall (x: option ident) (tres: type) (sg: signature)
-                      (fn: expr) (args: list expr): stmt :=
-  match x, return_value_needs_normalization sg.(sig_res) with
-  | Some id, true =>
-      Sseq (Scall x sg fn args)
-           (Sset id (make_normalization tres (Evar id)))
-  | _, _ =>
-      Scall x sg fn args
-  end.
+                      (fn: expr) (args: list expr): stmt := Scall x sg fn args.
 
 (** * Translation of statements *)
 

@@ -610,7 +610,7 @@ Inductive thread_step: thread_state -> trace  -> thread_state -> Prop :=
       assign_loc ge (typeof a1) m loc ofs bf v m' ->
       let Eid := Events.ThreadEvent tid ne2 in  
       let exec := mkEEvent Eid (Events.Astore Events.Xpln Events.Opln (Vptr loc ofs) v) ∅ ∅ ∅ in  
-      thread_step  (TState tid ne (etrc ++ etrc1 ++ etrc2 ++ (exec::nil)) f (Sassign a1 a2) k e le m)
+      thread_step  (TState tid ne etrc  f (Sassign a1 a2) k e le m)
         E0  (TState tid (ne2 + 1)%nat (etrc ++ etrc1 ++ etrc2 ++ (exec::nil)) f Sskip k e le m')
   
   (** This is not a write to a location, its a logical tempvar local to a thread. *)

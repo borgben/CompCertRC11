@@ -1301,7 +1301,6 @@ Proof.
   unfold make_load; intros until m; intros MKLOAD ACCMODE EVEXP DEREF. 
   inv DEREF; destruct (access_mode ty); simpl in MKLOAD; inversion MKLOAD; inversion ACCMODE; inversion H; subst; intros; eauto.   
 Qed. 
-
 Lemma make_load_correct_bitfield:
   forall tid ne etrc addr ty code b ofs c v e le m sz sg pos width,
   Mem.loadv (chunk_for_carrier sz) m (Vptr b ofs) = Some (Vint c) -> 
@@ -1351,119 +1350,62 @@ Lemma make_load_correct_bitfield:
     eapply eval_Ebinop.  eauto using make_intconst_correct. 
     simpl. replace ((etrc ++ exec :: nil) ++ EE0) with (etrc ++ exec :: nil) at 1. rewrite <- H2. rewrite <- plus_n_Sm.  fold ne1. eauto. unfold EE0. rewrite app_nil_r. 
     reflexivity. replace ((etrc ++ exec :: nil) ++ EE0) with (etrc ++ exec :: nil) at 1. rewrite <- H2. rewrite <- plus_n_Sm.  fold ne1. eauto. rewrite app_nil_r. eauto.      
-  + unfold amount2 at 1.     
+  +      
     replace ((etrc ++ exec :: nil) ++ EE0) with (etrc ++ exec :: nil). rewrite <- H2. rewrite <- plus_n_Sm.  fold ne1. rewrite Nat.add_0_r.   
-    econstructor. simpl. eauto.  rewrite app_nil_r. reflexivity.
+    econstructor. simpl. eauto.  rewrite app_nil_r. reflexivity. 
   + rewrite app_nil_r. reflexivity. 
   + destruct (Ctypes.intsize_eq sz IBool || Ctypes.signedness_eq sg Unsigned); cbn. 
-    ++ unfold amount2 at 1. rewrite int_ltu_true by lia.    
-        rewrite Int.unsigned_bitfield_extract_by_shifts by lia. auto.
-  + unfold amount2 at 1; rewrite int_ltu_true by lia. 
-    rewrite Int.signed_bitfield_extract_by_shifts by lia. auto.  
+    ++ unfold amount2 at 1; rewrite int_ltu_true by lia.    
+       rewrite Int.unsigned_bitfield_extract_by_shifts by lia. auto.
+    ++ unfold amount2 at 1; rewrite int_ltu_true by lia. 
+       rewrite Int.signed_bitfield_extract_by_shifts by lia. auto.
+  + rewrite Nat.add_0_r. reflexivity.     
   Qed. 
- econstructor; eauto using make_intconst_correct.
-Lemma make_store_bitfield_correct: 
-  forall tid ne1 ne2 etrc1 etrc2 f sz sg pos width dst src ty k e le m b ofs v m' s,
-  eval_expr ge e le m tid ne1 dst etrc1 (Vptr b ofs) ->
-  eval_expr ge e le m tid ne2 src etrc2 v ->
-  (ne1 <= ne2)%nat -> 
-  assign_loc prog.(prog_comp_env) ty m b ofs (Bits sz sg pos width) v m' ->
-  make_store_bitfield sz sg pos width dst src = OK s ->
-
-  exists ne' etrc', 
-    thread_step ge tid ne' (TState f s k e le m) E0 etrc' (TState f Sskip k e le m').
-Proof. 
-  intros until s; intros DST SRC NE ASG MK. 
-  inv ASG. inv H5. unfold make_store_bitfield in MK. 
-  destruct (zle 0 pos && zlt 0 width && zle (pos + width) (bitsize_carrier sz)); inv MK. 
-  set (EidLoad := Events.ThreadEvent tid (ne2 + (length etrc1))). 
-  set (exec_load :=  mkEEvent EidLoad (Events.Aload false Events.Opln (Vptr b ofs) (Vint c)) ∅ ∅ ∅). 
-  set (EidStore := Events.ThreadEvent tid (ne2 + (length etrc1) + 1)). 
-  set (exec_store :=  mkEEvent EidStore (Events.Astore Events.Xpln Events.Opln (Vptr b ofs) (Vint (Int.bitfield_insert (first_bit sz pos width) width c n))) ∅ ∅ ∅).
-  set (etrc1' := map (fun x => inc_actid x (ne2 + (length etrc1) - ne1)) etrc1). 
-  exists ((ne2 + (length etrc1) + 1) + 1)%nat,  
-    (etrc1 ++ (((etrc2 ++ EE0) ++  EE0) ++ ((etrc1' ++ (exec_load::nil)) ++ EE0)) ++ (exec_store::nil)).  
-  econstructor; eauto.   
-  exploit (first_bit_range sz pos width); eauto. lia. intros [A1 A2]. 
-  rewrite Int.bitfield_insert_alternative by lia. 
-  set (amount := first_bit sz pos width). 
-  set (mask := Int.shl (Int.repr (two_p width - 1)) (Int.repr amount)). 
-  econstructor. instantiate (2 := ne2). econstructor. instantiate (2 := ne2). 
-  econstructor. instantiate (2:=ne2); eauto. econstructor. simpl; eauto.  
-  lia; simpl; eauto.  econstructor; eauto. econstructor. simpl; eauto. apply Nat.le_refl. 
-  simpl. eauto.  econstructor. instantiate (2:= (ne2 + (length etrc1) + 1)%nat); econstructor. 
-  apply expr_val_weakening; eauto.  apply Arith_base.le_plus_trans_stt. eauto. apply H3. econstructor.
-  simpl. eauto. apply Nat.le_refl. econstructor. apply Arith_base.le_plus_trans_stt. apply Arith_base.le_plus_trans_stt. 
-  apply Nat.le_refl. simpl. rewrite int_ltu_true by lia. auto. apply Arith_base.le_plus_trans_stt.  apply Arith_base.le_plus_trans_stt. apply NE.   
-Qed.
-
-Lemma make_memcpy_correct:
-  forall tid ne1 ne2 etrc1 etrc2 f dst src ty k e le m b ofs v m' s,
-  eval_expr ge e le m tid ne1 dst etrc1 (Vptr b ofs) ->
-  eval_expr ge e le m tid ne2 src etrc2 v ->
-  (ne1 <= ne2)%nat -> 
-  assign_loc prog.(prog_comp_env) ty m b ofs Full v m' ->
-  access_mode ty = By_copy ->
-  make_memcpy cunit.(prog_comp_env) dst src ty = OK s ->
-  exists ne' etrc', 
-    thread_step ge tid ne' (TState f s k e le m) E0 etrc' (TState f Sskip k e le m'). 
-Proof. 
-  intros. inv H2; try congruence.
-  monadInv H4. 
-  exploit transl_alignof_blockcopy. eexact LINK. eauto. intros [A B]. rewrite A, B.
-  change le with (set_optvar None Vundef le) at 2. 
-  exists ne2, (etrc1 ++ (etrc2 ++ EE0)).    
-  econstructor. 
-  econstructor. eauto. econstructor. eauto. constructor. 
-  econstructor; eauto. apply H1. econstructor; eauto.    
-  apply alignof_blockcopy_1248. 
-  apply sizeof_pos. 
-  apply sizeof_alignof_blockcopy_compat. 
-Qed.
 
 Lemma make_store_correct:
-  forall tid ne1 ne2 etrc1 etrc2 addr ty bf rhs code e le m b ofs v m' f k,
+  forall tid ne etrc etrc1 etrc2 addr ty bf rhs code e le m b ofs v m' f k,
   make_store cunit.(prog_comp_env) addr ty bf rhs = OK code ->
-  eval_expr ge e le m tid ne1 addr etrc1 (Vptr b ofs) ->
-  eval_expr ge e le m tid ne2 rhs etrc2 v ->
-  (ne1 <= ne2)%nat -> 
+  let ne1 := (ne + (length etrc1))%nat in 
+  let ne2 := (ne1 + (length etrc2))%nat in  
+  let EidStore := Events.ThreadEvent tid ne2 in 
+  let exec_store :=  mkEEvent EidStore (Events.Astore Events.Xpln Events.Opln (Vptr b ofs) v) ∅ ∅ ∅ in 
+  eval_expr ge e le m tid ne ne1 addr etrc1 (Vptr b ofs) ->
+  eval_expr ge e le m tid ne1 ne2 rhs etrc2 v ->
   assign_loc prog.(prog_comp_env) ty m b ofs bf v m' ->
-  exists ne' etrc', 
-    thread_step ge tid ne' (TState f code k e le m) E0 etrc' (TState f Sskip k e le m'). 
+  thread_step ge  (TState tid ne etrc f code k e le m) E0 (TState tid (ne2 + 1)%nat (etrc ++ etrc1 ++ etrc2 ++ exec_store::nil) f Sskip k e le m'). 
 Proof. 
-  unfold make_store. intros until k; intros MKSTORE EV1 EV2 NE ASSIGN.
-  inversion ASSIGN; subst.
-- (* nonvolatile scalar *)
-  rewrite H in MKSTORE; inv MKSTORE.
-  set (EidStore := Events.ThreadEvent tid ne2). 
-  set (exec_store :=  mkEEvent EidStore (Events.Astore Events.Xpln Events.Opln (Vptr b ofs) v) ∅ ∅ ∅).
-  exists (ne2+1)%nat, (etrc1 ++ etrc2 ++ (exec_store::nil)). 
-  econstructor; eauto. 
-- (* by copy *)
-  rewrite H in MKSTORE. 
-  eapply make_memcpy_correct with (b := b) (v := Vptr b' ofs'); eauto. 
-- (* bitfield *)
-  eapply make_store_bitfield_correct; eauto. 
+  unfold make_store. intros until k; intros MKSTORE EV1 EV2 ASSIGN.
+  inversion ASSIGN; subst.  
+  rewrite H in MKSTORE; inv MKSTORE;
+  eapply step_store;  eauto.
+  rewrite H in MKSTORE; inversion MKSTORE.
+  inversion MKSTORE. 
 Qed.
 
 Lemma make_normalization_correct:
-  forall tid ne etrc e le m a v t,
-  eval_expr ge e le m tid ne a etrc v ->
+  forall tid ne ne1 etrc e le m a v t,
+  eval_expr ge e le m tid ne ne1 a etrc v ->
   wt_val v t ->
-  eval_expr ge e le m tid ne (make_normalization t a) etrc v.
+  eval_expr ge e le m tid ne ne1 (make_normalization t a) etrc v.
 Proof. 
-  intros. destruct t; simpl; auto. inv H0. 
+  intros. destruct t; simpl; auto. inv H0.  
 - destruct i; simpl in H3. 
-  + destruct s; econstructor; eauto; simpl; congruence.
-  + destruct s; econstructor; eauto; simpl; congruence.
+  + destruct s; assert (ne1 = ne + length etrc)%nat by apply (expr_ne1 _ _ _ _ _ _ _ _ _ _ H); 
+    rewrite H0 in H; rewrite H0; eapply eval_Eunop; eauto; simpl; congruence; eauto.  
+  + destruct s; assert (ne1 = ne + length etrc)%nat by apply (expr_ne1 _ _ _ _ _ _ _ _ _ _ H); 
+    rewrite H0 in H; rewrite H0; eapply eval_Eunop; eauto; simpl; congruence; eauto.     
+  + assert (ne1 = ne + length etrc)%nat by apply (expr_ne1 _ _ _ _ _ _ _ _ _ _ H); eauto.  
+  + assert (ne1 = ne + length etrc)%nat by apply (expr_ne1 _ _ _ _ _ _ _ _ _ _ H); eauto.
+    rewrite H0 in H; rewrite H0;  econstructor; eauto. destruct H3; subst n; reflexivity.  
+- auto.  
+- destruct i.  
+  + destruct s; assert (ne1 = ne + length etrc)%nat by apply (expr_ne1 _ _ _ _ _ _ _ _ _ _ H); 
+    rewrite H0; rewrite H0 in H; econstructor; eauto.           
+  + destruct s; assert (ne1 = ne + length etrc)%nat by apply (expr_ne1 _ _ _ _ _ _ _ _ _ _ H); 
+    rewrite H0; rewrite H0 in H; econstructor; eauto.  
   + auto. 
-  + econstructor; eauto. destruct H3; subst n; reflexivity.
-- auto. 
-- destruct i.
-  + destruct s; econstructor; eauto. 
-  + destruct s; econstructor; eauto.
-  + auto.
-  + econstructor; eauto.
+  + assert (ne1 = ne + length etrc)%nat by apply (expr_ne1 _ _ _ _ _ _ _ _ _ _ H); 
+    rewrite H0; rewrite H0 in H; econstructor; eauto.
 Qed.
 
 End CONSTRUCTORS.
@@ -1663,12 +1605,13 @@ Hypothesis MENV: match_env e te.
 
 Lemma transl_expr_lvalue:
   forall tid ne etrc a loc ofs bf ta,
-  Clight.eval_lvalue ge e le m tid ne a etrc loc ofs bf ->
+  let ne1 := (ne + length etrc)%nat in 
+  Clight.eval_lvalue ge e le m tid ne ne1 a etrc loc ofs bf ->
   transl_expr cunit.(prog_comp_env) a = OK ta ->
   exists tb, transl_lvalue cunit.(prog_comp_env) a = OK (tb, bf)
           /\ make_load tb (typeof a) bf = OK ta.
 Proof. 
-  intros until ta; intros EVAL TR. inv EVAL; simpl in TR.
+  intros until ta; intros ne1 EVAL TR. unfold ne1 in EVAL. inv EVAL; simpl in TR. 
 - (* var local *)
   exists (Eaddrof id); auto.
 - (* var global *)
@@ -1676,36 +1619,38 @@ Proof.
 - (* deref *)
   monadInv TR. cbn; rewrite EQ. exists x; auto.
 - (* field struct *)
-  monadInv TR.
+  monadInv TR. 
   assert (x1 = bf).
-  { rewrite H0 in EQ1. unfold make_field_access in EQ1.
+  { rewrite H1 in EQ1. unfold make_field_access in EQ1.
     destruct ((prog_comp_env cunit)!id) as [co'|] eqn:E; try discriminate.
     monadInv EQ1.
     exploit field_offset_stable. eexact LINK. eauto. instantiate (1 := i). intros [A B].
-    simpl in H1, H2. congruence. }
+    simpl in H2, H5. congruence. }
   subst x1.
   exists x0; split; auto. simpl; rewrite EQ; auto.
 - (* field union *)
   monadInv TR.
   assert (x1 = bf).
-  { rewrite H0 in EQ1. unfold make_field_access in EQ1.
+  { rewrite H1 in EQ1. unfold make_field_access in EQ1.
     destruct ((prog_comp_env cunit)!id) as [co'|] eqn:E; try discriminate.
     monadInv EQ1.
     exploit union_field_offset_stable. eexact LINK. eauto. instantiate (1 := i). intros [A B].
-    simpl in H1, H2. congruence. }
+    simpl in H2, H5. congruence. }
   subst x1.
   exists x0; split; auto. simpl; rewrite EQ; auto.
 Qed.
 
 Lemma transl_expr_lvalue_correct:
-  (forall tid ne a etrc v,
-   Clight.eval_expr ge e le m tid ne a etrc v ->
-   forall ta (TR: transl_expr cunit.(prog_comp_env) a = OK ta) ,
-   Csharpminor.eval_expr tge te le m tid ne ta etrc v)
-/\(forall tid ne a etrc b ofs bf,
-   Clight.eval_lvalue ge e le m tid ne a etrc b ofs bf ->
+  (forall tid ne ne1 a etrc v,
+   (* ne1 = (ne + length etrc)%nat ->  *)
+   Clight.eval_expr ge e le m tid ne ne1 a etrc v ->
+   forall ta (TR: transl_expr cunit.(prog_comp_env) a = OK ta),
+   Csharpminor.eval_expr tge te le m tid ne ne1 ta etrc v)
+   /\ (forall tid ne ne1 a etrc b ofs bf,
+   (* ne1 = (ne + length etrc)%nat ->  *)
+   Clight.eval_lvalue ge e le m tid ne ne1 a etrc b ofs bf ->
    forall ta bf' (TR: transl_lvalue cunit.(prog_comp_env) a = OK (ta, bf')),
-   bf = bf' /\ Csharpminor.eval_expr tge te le m tid ne ta etrc (Vptr b ofs)).
+   bf = bf' /\ Csharpminor.eval_expr tge te le m tid ne ne1 ta etrc (Vptr b ofs)). 
 Proof. 
   apply eval_expr_lvalue_ind; intros; try (monadInv TR). 
 - (* const int *)
@@ -1732,10 +1677,10 @@ Proof.
   rewrite (transl_alignof _ _ _ _ LINK EQ). apply make_ptrofsconst_correct.
 - (* rvalue out of lvalue *)
   exploit transl_expr_lvalue; eauto. intros [tb [TRLVAL MKLOAD]].
-  apply H0 in TRLVAL; destruct TRLVAL.    
+  apply H0 in TRLVAL; destruct TRLVAL. rewrite Nat.add_1_r.  
   eapply make_load_correct_full_value; eauto.  
 - exploit transl_expr_lvalue; eauto. intros [tb [TRLVAL MKLOAD]]. 
-  apply H1 in TRLVAL; destruct TRLVAL. 
+  apply H1 in TRLVAL; destruct TRLVAL. rewrite Nat.add_1_r. 
   eapply make_load_correct_bitfield; eauto.
 - exploit transl_expr_lvalue; eauto. intros [tb [TRLVAL MKLOAD]]. 
   apply H0 in TRLVAL; destruct TRLVAL. 
@@ -1758,11 +1703,13 @@ Proof.
   assert (bf' = bf) by (unfold ge in *; simpl in *; congruence).
   subst x0 bf'. split; auto.
   destruct Archi.ptr64 eqn:SF.
-+ replace (etrc) with (etrc ++ EE0) by (apply exec_trace_ee0_r). 
-  eapply eval_Ebinop; eauto using make_longconst_correct.
++ replace (etrc) with (etrc ++ EE0) by (apply exec_trace_ee0_r).
+  replace (ne1) with (ne1 + Datatypes.length EE0)%nat by (apply Nat.add_0_r). 
+  eapply eval_Ebinop. eauto. rewrite Nat.add_0_r.  eauto using make_longconst_correct. 
   simpl. rewrite SF. apply f_equal. apply f_equal. apply f_equal. auto with ptrofs. 
-+ replace (etrc) with (etrc ++ EE0) by (apply exec_trace_ee0_r). 
-  eapply eval_Ebinop; eauto using make_intconst_correct.
++ replace (etrc) with (etrc ++ EE0) by (apply exec_trace_ee0_r).
+  replace (ne1) with (ne1 + Datatypes.length EE0)%nat by (apply Nat.add_0_r). 
+  eapply eval_Ebinop. eauto. rewrite Nat.add_0_r. eauto using make_intconst_correct.
   simpl. rewrite SF. apply f_equal. apply f_equal. apply f_equal. auto with ptrofs.
 - (* field union *)
   unfold make_field_access in EQ0. rewrite H1 in EQ0.
@@ -1773,51 +1720,53 @@ Proof.
   assert (bf' = bf) by (unfold ge in *; simpl in *; congruence).
   subst x0 bf'. split; auto.
   destruct Archi.ptr64 eqn:SF.
-+ replace (etrc) with (etrc ++ EE0) by (apply exec_trace_ee0_r). 
-  eapply eval_Ebinop; eauto using make_longconst_correct.
++ replace (etrc) with (etrc ++ EE0) by (apply exec_trace_ee0_r).
+  replace (ne1) with (ne1 + Datatypes.length EE0)%nat by (apply Nat.add_0_r). 
+   eapply eval_Ebinop. eauto. rewrite Nat.add_0_r.  eauto using make_longconst_correct. 
   simpl. rewrite SF. apply f_equal. apply f_equal. apply f_equal. auto with ptrofs.
-+ replace (etrc) with (etrc ++ EE0) by (apply exec_trace_ee0_r). 
-  eapply eval_Ebinop; eauto using make_intconst_correct.
++ replace (etrc) with (etrc ++ EE0) by (apply exec_trace_ee0_r).
+  replace (ne1) with (ne1 + Datatypes.length EE0)%nat by (apply Nat.add_0_r). 
+  eapply eval_Ebinop. eauto. rewrite Nat.add_0_r. eauto using make_intconst_correct.
   simpl. rewrite SF. apply f_equal. apply f_equal. apply f_equal. auto with ptrofs.
 Qed.
 
 Lemma transl_expr_correct:
-   forall tid ne a etrc v,
-   Clight.eval_expr ge e le m tid ne a etrc v ->
+   forall tid ne ne1 a etrc v,
+   Clight.eval_expr ge e le m tid ne ne1 a etrc v ->
    forall ta, transl_expr cunit.(prog_comp_env) a = OK ta ->
-   Csharpminor.eval_expr tge te le m tid ne ta etrc v.
+   Csharpminor.eval_expr tge te le m tid ne ne1 ta etrc v.
 Proof (proj1 transl_expr_lvalue_correct).
 
 Lemma transl_lvalue_correct:
-   forall tid ne  a etrc b ofs bf,
-   Clight.eval_lvalue ge e le m tid ne a etrc b ofs bf ->
+   forall tid ne ne1  a etrc b ofs bf,
+   Clight.eval_lvalue ge e le m tid ne ne1 a etrc b ofs bf ->
    forall ta bf', transl_lvalue cunit.(prog_comp_env) a = OK (ta, bf') ->
-   bf = bf' /\ Csharpminor.eval_expr tge te le m tid ne ta etrc (Vptr b ofs).
+   bf = bf' /\ Csharpminor.eval_expr tge te le m tid ne ne1 ta etrc (Vptr b ofs).
 Proof (proj2 transl_expr_lvalue_correct).
 
 Lemma transl_arglist_correct:
-  forall tid ne etrc al tyl vl,
-  Clight.eval_exprlist ge e le m tid ne al tyl etrc vl ->
+  forall tid ne ne1 etrc al tyl vl,
+  Clight.eval_exprlist ge e le m tid ne ne1 al tyl etrc vl ->
   forall tal, transl_arglist cunit.(prog_comp_env) al tyl = OK tal ->
-  Csharpminor.eval_exprlist tge te le m tid ne tal etrc vl.
+  Csharpminor.eval_exprlist tge te le m tid ne ne1 tal etrc vl.
 Proof. 
   induction 1; intros. 
   monadInv H. constructor. 
-  monadInv H3. eapply eval_Econs. eauto.    
-  eapply make_cast_correct; eauto. eapply transl_expr_correct; eauto. auto. assumption.  
+  monadInv H2. eapply eval_Econs. eauto.    
+  eapply make_cast_correct; eauto. eapply transl_expr_correct; eauto. auto.  
 Qed.
 
 Lemma transl_arglist_typed:
-  forall tid ne al tyl  etrc vl,
-  Clight.eval_exprlist ge e le m tid ne al tyl  etrc vl ->
+  forall tid ne ne1 al tyl  etrc vl,
+  Clight.eval_exprlist ge e le m tid ne ne1 al tyl  etrc vl ->
   Val.has_argtype_list vl (List.map argtype_of_type tyl).
 Proof.
   induction 1; intros; simpl; constructor; eauto using val_casted_has_argtype, cast_val_is_casted.
 Qed.
 
 Lemma typlist_of_arglist_eq:
-  forall tid ne etrc al tyl vl,
-  Clight.eval_exprlist ge e le m tid ne al tyl etrc vl ->
+  forall tid ne ne1 etrc al tyl vl,
+  Clight.eval_exprlist ge e le m tid ne ne1 al tyl etrc vl ->
   typlist_of_arglist al tyl = List.map argtype_of_type tyl.
 Proof.
   induction 1; simpl.
@@ -1850,15 +1799,15 @@ Inductive match_transl: stmt -> cont -> stmt -> cont -> Prop :=
   | match_transl_1: forall ts tk,
       match_transl (Sblock ts) tk ts (Kblock tk).
 
-(* Lemma match_transl_step:
-  forall ts tk ts' tk' f te le m,
+Lemma match_transl_step:
+  forall tid ne etrc ts tk ts' tk' f te le m,
   match_transl (Sblock ts) tk ts' tk' ->
-  star step tge (TState f ts' tk' te le m) E0 (TState f ts (Kblock tk) te le m). 
+  star thread_step tge (TState tid ne etrc f ts' tk' te le m) E0 (TState tid ne etrc f ts (Kblock tk) te le m). 
 Proof.
-  intros. inv H.
-  apply star_one. constructor.
+  intros. inv H. 
+  apply star_one. constructor. 
   apply star_refl.
-Qed. *)
+Qed.
 
 Inductive match_cont: composite_env -> type -> nat -> nat -> Clight.cont -> Csharpminor.cont -> Prop :=
   | match_Kstop: forall ce tyret nbrk ncnt,
@@ -1896,61 +1845,62 @@ Inductive match_cont: composite_env -> type -> nat -> nat -> Clight.cont -> Csha
       match_cont ce tyret nbrk ncnt
                  (Clight.Kcall id f e le k)
                  (Kcall id tf te le tk)
-  | match_Kcall_normalize: forall ce tyret nbrk ncnt nbrk' ncnt' f e k id a tf te le tk cu,
+  (* | match_Kcall_normalize: forall ce tyret nbrk ncnt nbrk' ncnt' f e k id a tf te le tk cu,
       linkorder cu prog ->
       transl_function cu.(prog_comp_env) f = OK tf ->
       match_env e te ->
       match_cont cu.(prog_comp_env) (Clight.fn_return f) nbrk' ncnt' k tk ->
-      (forall tid ne etrc v e le m, wt_val v tyret -> le!id = Some v -> eval_expr tge e le m tid ne a etrc v) ->
+      (forall tid ne v e le m, wt_val v tyret -> le!id = Some v -> exists ne1 etrc, eval_expr tge e le m tid ne ne1 a etrc v) ->
       match_cont ce tyret nbrk ncnt
                  (Clight.Kcall (Some id) f e le k)
-                 (Kcall (Some id) tf te le (Kseq (Sset id a) tk)).
+                 (Kcall (Some id) tf te le (Kseq (Sset id a) tk)) *)                 
+.
 
 Inductive match_thread_states: Clight.thread_state -> Csharpminor.thread_state -> Prop :=
   | match_tstate:
-      forall f nbrk ncnt s k e le m tf ts tk te ts' tk' cu
+      forall tid ne etrc f nbrk ncnt s k e le m tf ts tk te ts' tk' cu
           (LINK: linkorder cu prog)
           (TRF: transl_function cu.(prog_comp_env) f = OK tf)
           (TR: transl_statement cu.(prog_comp_env) (Clight.fn_return f) nbrk ncnt s = OK ts)
           (MTR: match_transl ts tk ts' tk')
           (MENV: match_env e te)
           (MK: match_cont cu.(prog_comp_env) (Clight.fn_return f) nbrk ncnt k tk),
-      match_thread_states (Clight.TState f s k e le m) (TState tf ts' tk' te le m)
+      match_thread_states (Clight.TState tid ne etrc f s k e le m) (TState tid ne etrc tf ts' tk' te le m)
   
   | match_tcallstate:
-      forall fd args k m tfd tk targs tres cconv cu ce
+      forall tid ne etrc fd args k m tfd tk targs tres cconv cu ce
           (LINK: linkorder cu prog)
           (TR: match_fundef cu fd tfd)
           (MK: match_cont ce tres 0%nat 0%nat k tk)
           (ISCC: Clight.is_call_cont k)
           (TY: type_of_fundef fd = Tfunction targs tres cconv)
           (CASTED: Val.has_argtype_list args (List.map argtype_of_type targs)),
-      match_thread_states (Clight.TCallstate fd args k m) (TCallstate tfd args tk m)
+      match_thread_states (Clight.TCallstate tid ne etrc fd args k m) (TCallstate tid ne etrc tfd args tk m)
   
   | match_treturnstate:
-      forall res tres k m tk ce
+      forall tid ne etrc res tres k m tk ce
           (MK: match_cont ce tres 0%nat 0%nat k tk)
           (WT: wt_val res tres),
-      match_thread_states (Clight.TReturnstate res k m) (TReturnstate res tk m).
+      match_thread_states (Clight.TReturnstate tid ne etrc res k m) (TReturnstate tid ne etrc res tk m).
 
 Remark match_thread_states_skip:
-  forall f e le te nbrk ncnt k tf tk m cu,
+  forall tid ne etrc f e le te nbrk ncnt k tf tk m cu,
   linkorder cu prog ->
   transl_function cu.(prog_comp_env) f = OK tf ->
   match_env e te ->
   match_cont cu.(prog_comp_env) (Clight.fn_return f) nbrk ncnt k tk ->
-  match_thread_states (Clight.TState f Clight.Sskip k e le m) (TState tf Sskip tk te le m).
+  match_thread_states (Clight.TState tid ne etrc f Clight.Sskip k e le m) (TState tid ne etrc tf Sskip tk te le m).
 Proof.
   intros. econstructor; eauto. simpl; reflexivity. constructor.
 Qed.
 
-Inductive match_states: Clight.State -> Csharpminor.State -> Prop := 
+(* Inductive match_states: Clight.thread_state -> Csharpminor.thread_state -> Prop := 
   | match_state: 
       forall tid (s1:Clight.State) (s2:Csharpminor.State) ts1 ts2, 
       Some ts1 =  PTree.get tid s1.(Clight.Sthreads) -> 
       Some ts2 =  PTree.get tid s2.(Sthreads) -> 
       match_thread_states ts1 ts2 -> 
-      match_states s1 s2. 
+      match_states s1 s2.  *)
 
 (** Commutation between label resolution and compilation *)
 
@@ -2041,12 +1991,6 @@ Proof.
 - (* goto *)
   auto. 
 
- (*  *)
-- (* nil *)
-  auto. 
-- auto. 
-- auto. 
-
 * intro ls; case ls; intros; monadInv TR; simpl.
 - auto.     
 - (* cons *)
@@ -2071,7 +2015,6 @@ Proof.
   induction 1; simpl; auto.
 - apply match_Kstop.
 - eapply match_Kcall; eauto.
-- eapply match_Kcall_normalize; eauto.
 Qed.
 
 Lemma match_cont_is_call_cont:
@@ -2083,17 +2026,16 @@ Proof.
   intros. inv H; simpl in H0; try contradiction; simpl.
   split; auto; apply match_Kstop.
   split; auto; eapply match_Kcall; eauto.
-  split; auto; eapply match_Kcall_normalize; eauto.
 Qed.
 
 (** The simulation proof *)
 Lemma transl_step:
-  forall S1 t S2, Clight.step2 ge S1 t S2 ->
-  forall T1, match_states S1 T1 ->
-  exists T2, plus step tge T1 t T2 /\ match_states S2 T2.
-Proof. 
-Admitted. 
-  (* destruct 1. induction H1; intros T1 MST; inv MST. inv H9. 
+  forall S1 t S2, Clight.threadwise_step2 ge S1 t S2 ->
+  forall T1, match_thread_states S1 T1 ->
+  exists T2, plus thread_step tge T1 t T2 /\ match_thread_states S2 T2.
+Proof.
+  intros S1 t S2 HI.  
+  induction HI; intros T1 MST; inv MST. 
 - (* assign *)
   monadInv TR. 
   assert (SAME: ts' = ts /\ tk' = tk).
@@ -2105,69 +2047,51 @@ Admitted.
     destruct (zle 0 pos && zlt 0 width && zle (pos + width) (bitsize_carrier sz));
     monadInv EQ3; auto.
   } 
-  destruct SAME; subst ts' tk'.
-  exploit transl_lvalue_correct; eauto. intros [A B]; subst x0.
-  econstructor; split.
+  destruct SAME; subst ts' tk'. 
+  exploit transl_lvalue_correct; eauto. intros [A B]; subst x0. 
+  econstructor; split. 
   apply plus_one. eapply make_store_correct; eauto.
-  eapply make_cast_correct; eauto.
-  eapply transl_expr_correct; eauto.
-  eapply match_states_skip; eauto.
+  fold ne1.  eapply make_cast_correct; eauto. 
+  eapply transl_expr_correct; eauto. apply H2.    
+  eapply match_thread_states_skip; eauto. 
 
 - (* set *)
   monadInv TR. inv MTR. econstructor; split.
   apply plus_one. econstructor. eapply transl_expr_correct; eauto.
-  eapply match_states_skip; eauto.
+  eapply match_thread_states_skip; eauto.
 
 - (* call *)
   revert TR. simpl. case_eq (classify_fun (typeof a)); try congruence.
-  intros targs tres cc CF TR. monadInv TR.
-  exploit functions_translated; eauto. intros (cu' & tfd & FIND & TFD & LINK').
-  rewrite H in CF. simpl in CF. inv CF.
+  intros targs tres cc CF TR. monadInv TR. 
+  exploit functions_translated; eauto. intros (cu' & tfd & FIND & TFD & LINK'). 
+  rewrite H in CF. simpl in CF. inv CF. 
   set (sg := {| sig_args := typlist_of_arglist al targs;
                 sig_res := rettype_of_type tres;
                 sig_cc := cc |}) in *.
   assert (SIG: funsig tfd = sg).
   { unfold sg; erewrite typlist_of_arglist_eq by eauto.
-    eapply transl_fundef_sig1; eauto. rewrite H3; auto. }
-  assert (EITHER: tk' = tk /\ ts' = Scall optid sg x x0
-               \/ exists id, optid = Some id /\
-                  tk' = tk /\ ts' = Sseq (Scall optid sg x x0)
-                                         (Sset id (make_normalization tres (Evar id)))).
-  { unfold make_funcall in MTR.
-    destruct optid. destruct Conventions1.return_value_needs_normalization.
-    inv MTR. right; exists i; auto.
-    inv MTR; auto.
-    inv MTR; auto. }
-  destruct EITHER as [(EK & ES) | (id & EI & EK & ES)]; rewrite EK, ES.
+    eapply transl_fundef_sig1; eauto. rewrite H3; auto. } 
+  assert (EAND: tk' = tk /\ ts' = Scall optid sg x x0). 
+  { unfold make_funcall in MTR. 
+    inv MTR.  auto.  }  
+   destruct EAND as [EK ES]; 
+  rewrite EK, ES.  
   + (* without normalization of return value *)
     econstructor; split.
     apply plus_one. eapply step_call; eauto.
     eapply transl_expr_correct with (cunit := cu); eauto.
-    eapply transl_arglist_correct with (cunit := cu); eauto.
+    eapply transl_arglist_correct with (cunit := cu); eauto. 
     econstructor; eauto.
     eapply match_Kcall with (ce := prog_comp_env cu') (cu := cu); eauto.
     exact I.
-    eapply transl_arglist_typed; eauto.
-  + (* with normalization of return value *)
-    subst optid.
-    econstructor; split.
-    eapply plus_two. apply step_seq. eapply step_call; eauto. 
-    eapply transl_expr_correct with (cunit := cu); eauto.
-    eapply transl_arglist_correct with (cunit := cu); eauto.
-    traceEq.
-    econstructor; eauto.
-    eapply match_Kcall_normalize  with (ce := prog_comp_env cu') (cu := cu); eauto.
-    intros. eapply make_normalization_correct; eauto. constructor; eauto.
-    exact I.
-    eapply transl_arglist_typed; eauto.
-
+    eapply transl_arglist_typed; eauto. 
 - (* builtin *)
   monadInv TR. inv MTR.
   econstructor; split.
   apply plus_one. econstructor.
   eapply transl_arglist_correct; eauto.
   eapply external_call_symbols_preserved with (ge1 := ge). apply senv_preserved. eauto.
-  eapply match_states_skip; eauto.
+  eapply match_thread_states_skip; eauto.
 
 - (* seq *)
   monadInv TR. inv MTR.
@@ -2200,8 +2124,8 @@ Admitted.
   exploit transl_expr_correct; eauto.
   intros [v [A B]].
   econstructor; split.
-  apply plus_one. apply step_ifthenelse with (v := v) (b := b); auto.
-  destruct b; econstructor; eauto; constructor.
+  apply plus_one. apply step_ifthenelse with (v := v) (b := b); auto. 
+  eauto. destruct b; econstructor; eauto; constructor. 
 
 - (* loop *)
   monadInv TR.
@@ -2231,7 +2155,7 @@ Admitted.
   eapply star_left. constructor.
   apply star_one. constructor.
   reflexivity. reflexivity. traceEq.
-  eapply match_states_skip; eauto.
+  eapply match_thread_states_skip; eauto.
 
 - (* skip loop2 *)
   monadInv TR. inv MTR. inv MK.
@@ -2247,14 +2171,14 @@ Admitted.
   eapply plus_left. constructor.
   apply star_one. constructor.
   traceEq.
-  eapply match_states_skip; eauto.
+  eapply match_thread_states_skip; eauto.
 
 - (* return none *)
   monadInv TR. inv MTR.
   econstructor; split.
   apply plus_one. constructor.
   eapply match_env_free_blocks; eauto.
-  eapply match_returnstate with (ce := prog_comp_env cu); eauto.
+  eapply match_treturnstate with (ce := prog_comp_env cu); eauto.
   eapply match_cont_call_cont. eauto.
   constructor.
 
@@ -2264,7 +2188,7 @@ Admitted.
   apply plus_one. constructor.
   eapply make_cast_correct; eauto. eapply transl_expr_correct; eauto.
   eapply match_env_free_blocks; eauto.
-  eapply match_returnstate with (ce := prog_comp_env cu); eauto.
+  eapply match_treturnstate with (ce := prog_comp_env cu); eauto.
   eapply match_cont_call_cont. eauto.
   apply wt_val_casted. eapply cast_val_is_casted; eauto.
 
@@ -2274,7 +2198,7 @@ Admitted.
   econstructor; split.
   apply plus_one. apply step_skip_call. auto.
   eapply match_env_free_blocks; eauto.
-  eapply match_returnstate with (ce := prog_comp_env cu); eauto.
+  eapply match_treturnstate with (ce := prog_comp_env cu); eauto.
   constructor.
 
 - (* switch *)
@@ -2299,7 +2223,7 @@ Admitted.
   destruct H0. inv MK.
   econstructor; split.
   apply plus_one. destruct H0; subst ts'. 2:constructor. constructor.
-  eapply match_states_skip; eauto.
+  eapply match_thread_states_skip; eauto.
 
 - (* continue switch *)
   monadInv TR. inv MTR. inv MK.
@@ -2350,31 +2274,24 @@ Admitted.
   econstructor; split.
   apply plus_one. constructor.
   eapply external_call_symbols_preserved; eauto. apply senv_preserved.
-  eapply match_returnstate with (ce := ce); eauto.
+  eapply match_treturnstate with (ce := ce); eauto.
   apply has_rettype_wt_val. 
   replace (rettype_of_type tres0) with (sig_res (ef_sig ef)).
   eapply external_call_well_typed_gen; eauto.
   rewrite H5. simpl. simpl in TY. congruence.
 
 - (* returnstate *)
-  inv MK.
+  inv MK. 
   + (* without normalization *)
-    econstructor; split.
+    econstructor; split. 
     apply plus_one. constructor.
     econstructor; eauto. simpl; reflexivity. constructor.
-  + (* with normalization *)
-    econstructor; split.
-    eapply plus_three. econstructor. econstructor. constructor.
-    simpl. apply H13. eauto. apply PTree.gss.
-    traceEq.
-    simpl. rewrite PTree.set2. econstructor; eauto. simpl; reflexivity. constructor.
-Qed. *)
+Qed.
 
 Lemma transl_initial_states:
-  forall S, Clight.initial_state prog S ->
-  exists R, initial_state tprog R /\ match_states S R.
-Admitted. 
-(* Proof.
+  forall S, Clight.initial_thread_state prog S ->
+  exists R, initial_thread_state tprog R /\ match_thread_states S R.
+Proof.
   intros. inv H.
   exploit function_ptr_translated; eauto. intros (cu & tf & A & B & C).
   assert (D: Genv.find_symbol tge (AST.prog_main tprog) = Some b).
@@ -2383,21 +2300,19 @@ Admitted.
   { eapply transl_fundef_sig2; eauto. } 
   econstructor; split. 
   econstructor; eauto. apply (Genv.init_mem_match TRANSL). eauto. subst.  
-  econstructor; eauto.  
-  
+  econstructor; eauto.   
   instantiate (1 := prog_comp_env cu). constructor; auto. exact I. constructor.
-Qed. *)
+Qed.
 
 Lemma transl_final_states:
   forall S R r,
-  match_states S R -> Clight.final_state S r -> final_state R r.
-Admitted. 
-(* Proof.
-  intros. inv H0. inv H. inv H3. inv MK.  
-Qed. *)
+  match_thread_states S R -> Clight.final_thread_state S r -> final_thread_state R r.
+Proof. 
+  intros. inv H0. inv H. inv MK. constructor.  
+Qed.
 
 Theorem transl_program_correct:
-  forward_simulation (Clight.semantics2 prog) (Csharpminor.semantics tprog).
+  forward_simulation (Clight.threadwise_semantics2 prog) (Csharpminor.semantics tprog).
 Proof.
   eapply forward_simulation_plus.
   apply senv_preserved.
@@ -2408,32 +2323,3 @@ Qed.
 
 End CORRECTNESS.
 
-(** ** Commutation with linking *)
-
-Global Instance TransfCshmgenLink : TransfLink match_prog.
-Proof.
-  red; intros. destruct (link_linkorder _ _ _ H) as (LO1 & LO2).
-  generalize H.
-Local Transparent Ctypes.Linker_program.
-  simpl; unfold link_program.
-  destruct (link (program_of_program p1) (program_of_program p2)) as [pp|] eqn:LP; try discriminate.
-  destruct (lift_option (link (prog_types p1) (prog_types p2))) as [[typs EQ]|P]; try discriminate.
-  destruct (link_build_composite_env (prog_types p1) (prog_types p2) typs
-           (prog_comp_env p1) (prog_comp_env p2) (prog_comp_env_eq p1)
-           (prog_comp_env_eq p2) EQ) as (env & P & Q).
-  intros E.
-  eapply Linking.link_match_program; eauto.
-- intros.
-Local Transparent Linker_fundef Linking.Linker_fundef.
-  inv H3; inv H4; simpl in H2.
-+ discriminate.
-+ destruct ef; inv H2. econstructor; split. simpl; eauto. left; constructor; auto.
-+ destruct ef; inv H2. econstructor; split. simpl; eauto. right; constructor; auto.
-+ destruct (external_function_eq ef ef0 && typelist_eq args args0 &&
-         type_eq res res0 && calling_convention_eq cc cc0) eqn:E'; inv H2.
-  InvBooleans. subst ef0. econstructor; split.
-  simpl; rewrite dec_eq_true; eauto.
-  left; constructor. congruence.
-- intros. exists tt. auto.
-- replace (program_of_program p) with pp. auto. inv E; destruct pp; auto.
-Qed.
